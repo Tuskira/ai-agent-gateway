@@ -120,7 +120,7 @@ Result on Dec 1, 2026 (commit `fabc704`, Keycloak 26.3.3, Playwright Chromium): 
 - The `alice` Keycloak user gets a known, throwaway password, so it can be typed
   into the browser. The container is deleted afterwards.
 
-### Steps (Playwright MCP, real Chromium)
+### Steps (Playwright, Chromium)
 
 1. Open `https://gw.localtest.me:18463/login`. Chrome shows its warning about
    the self-signed cert: click Advanced, then "Proceed to gw.localtest.me".

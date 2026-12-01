@@ -4,7 +4,7 @@ ALTER TABLE user_sessions ADD CONSTRAINT user_sessions_auth_method_check
     CHECK (auth_method IN ('password', 'oidc', 'saml'));
 
 -- One-time use of SAML assertions, shared by every replica: a row is the
--- proof an assertion was accepted, kept until the assertion would expire.
+-- proof an assertion was accepted, kept a few minutes past its expiry.
 CREATE TABLE sso_assertion_uses (
     tenant_id     UUID        NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     provider      TEXT        NOT NULL,

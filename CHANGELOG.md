@@ -27,7 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `saml:<provider>`, session and CSRF). SAML has no `email_verified`, so
   a first login links by email only to users without a usable password
   (others get `link_required`) unless the provider sets
-  `trust_email_attribute: true`. Not supported: IdP-initiated login,
+  `trust_email_attribute: true`. Without `subject_attribute`, a NameID is
+  accepted only in the persistent format or the configured
+  `name_id_format`. Not supported: IdP-initiated login,
   encrypted assertions, single logout. See docs/authentication.md.
 - `GET /api/v1/auth/config` `sso_providers` entries carry `protocol`
   (`oidc` or `saml`).

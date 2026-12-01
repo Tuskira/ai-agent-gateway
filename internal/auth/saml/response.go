@@ -157,6 +157,19 @@ func (p *Provider) identity(a *crewsaml.Assertion, issuer string) (*sso.Identity
 		if n.Format == string(crewsaml.TransientNameIDFormat) {
 			return nil, sso.Fail(sso.CodeToken, "transient NameID cannot identify a user; configure a persistent NameID or subject_attribute")
 		}
+		// The library does not enforce the requested NameIDPolicy, and an
+		// email or unspecified NameID is often the user's (mutable,
+		// reusable) address: keyed on it, a recycled address would sign in
+		// as the old link's user. Only persistent, or the format the
+		// provider explicitly asks for, is accepted.
+		format := n.Format
+		if format == "" {
+			format = string(crewsaml.UnspecifiedNameIDFormat) // saml-core 2.2.2: absent means unspecified
+		}
+		if format != string(crewsaml.PersistentNameIDFormat) && format != string(p.nameIDFmt) {
+			return nil, sso.Fail(sso.CodeToken, "NameID format %q is not the configured %q; configure the IdP for persistent NameIDs, set subject_attribute, or set name_id_format",
+				truncate(format, 128), p.nameIDFmt)
+		}
 		if len(n.Value) > maxSubjectBytes {
 			return nil, sso.Fail(sso.CodeToken, "NameID is longer than %d bytes", maxSubjectBytes)
 		}

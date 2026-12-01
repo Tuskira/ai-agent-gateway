@@ -712,6 +712,51 @@ func TestFinishSubject(t *testing.T) {
 			Attributes: map[string][]string{"uid": {"a", "b"}}}, samltest.Opts{})
 		wantCode(t, err, sso.CodeToken, nil)
 	})
+	// Without subject_attribute the NameID keys the identity link, so a
+	// NameID that may be the user's mutable address (emailAddress,
+	// unspecified, or no Format at all, which means unspecified) is refused
+	// unless name_id_format asks for exactly that format.
+	email, unspec := string(crewsaml.EmailAddressNameIDFormat), string(crewsaml.UnspecifiedNameIDFormat)
+	noFormat := samltest.Opts{Assertion: func(a *crewsaml.Assertion) { a.Subject.NameID.Format = "" }}
+	for name, tc := range map[string]struct {
+		configured string
+		format     string
+		opts       samltest.Opts
+		ok         bool
+	}{
+		"default, emailAddress NameID":    {format: email},
+		"default, unspecified NameID":     {format: unspec},
+		"default, NameID without Format":  {opts: noFormat},
+		"email, emailAddress NameID":      {configured: config.SAMLNameIDEmail, format: email, ok: true},
+		"email, unspecified NameID":       {configured: config.SAMLNameIDEmail, format: unspec},
+		"email, persistent NameID":        {configured: config.SAMLNameIDEmail, ok: true},
+		"unspecified, unspecified NameID": {configured: config.SAMLNameIDUnspecified, format: unspec, ok: true},
+		"unspecified, NameID w/o Format":  {configured: config.SAMLNameIDUnspecified, opts: noFormat, ok: true},
+		"unspecified, emailAddress":       {configured: config.SAMLNameIDUnspecified, format: email},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, func(c *config.SAMLProvider) { c.NameIDFormat = tc.configured })
+			res, err := r.login(samltest.User{NameID: "alice@example.com", NameIDFormat: tc.format, Emails: []string{"alice@example.com"}}, tc.opts)
+			if tc.ok {
+				if err != nil || res.Identity.Subject != "alice@example.com" {
+					t.Fatalf("result = %+v, %v", res, err)
+				}
+				return
+			}
+			wantCode(t, err, sso.CodeToken, nil)
+			if !strings.Contains(err.Error(), "NameID format") {
+				t.Errorf("error = %v", err)
+			}
+		})
+	}
+	t.Run("emailAddress NameID with subject_attribute", func(t *testing.T) {
+		r := newRig(t, func(c *config.SAMLProvider) { c.SubjectAttribute = "uid" })
+		res, err := r.login(samltest.User{NameID: "alice@example.com", NameIDFormat: email, Emails: []string{"alice@example.com"},
+			Attributes: map[string][]string{"uid": {"alice-42"}}}, samltest.Opts{})
+		if err != nil || res.Identity.Subject != "alice-42" {
+			t.Fatalf("result = %+v, %v", res, err)
+		}
+	})
 	t.Run("missing NameID", func(t *testing.T) {
 		r := newRig(t)
 		_, err := r.login(samltest.User{NameID: "-", Emails: []string{"alice@example.com"}}, samltest.Opts{})

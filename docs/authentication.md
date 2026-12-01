@@ -671,7 +671,7 @@ Failures redirect to `/login?sso_error=<code>` with the same codes as OIDC:
 | `sso_error` | SAML meaning |
 |---|---|
 | `state` | No login-state cookie, or it expired (10 minutes), was tampered with, belongs to another provider, or the posted `RelayState` does not match; also a body that is not an urlencoded form or is over 256 KiB |
-| `token` | The response failed a check (below), including a replayed assertion, a form carrying `SAMLart`, `SigAlg` or `Signature` (other bindings), a missing or transient NameID, or a bad `subject_attribute` |
+| `token` | The response failed a check (below), including a replayed assertion, a form carrying `SAMLart`, `SigAlg` or `Signature` (other bindings), a missing or transient NameID, a NameID whose format is neither persistent nor `name_id_format`, or a bad `subject_attribute` |
 | `domain` | The email attribute is missing, has several values, is malformed, or its domain is not in `allowed_email_domains` |
 | `no_user`, `disabled`, `linked`, `role` | As for OIDC |
 | `link_required` | `trust_email_attribute` is off and the matching user has a usable password, so the email may not link to it (see [Mapping a SAML identity to a user](#mapping-a-saml-identity-to-a-user)) |
@@ -724,7 +724,14 @@ SimpleSign.
   in-memory fallback.
 - **Subject.** The persistent NameID (or `subject_attribute`, below) is
   the identity's subject; a transient NameID is refused because it changes
-  on every login and would look like a different account each time.
+  on every login and would look like a different account each time. The
+  library does not enforce the requested NameID format, so the gateway
+  does: without `subject_attribute`, a NameID is accepted only when its
+  `Format` is persistent or exactly `name_id_format` (no `Format` counts
+  as unspecified). An `emailAddress` or unspecified NameID is often the
+  user's address, which can change or be handed to someone else at the
+  IdP; keyed on it, a recycled address would sign in as the old link's
+  user, so it is refused unless `name_id_format` explicitly asks for it.
 - **Email.** The attribute whose `Name` is `email_attribute` (exact match,
   not `FriendlyName`) must hold exactly one value, which passes the same
   rule as OIDC: lowercased, one `@`, domain exactly in

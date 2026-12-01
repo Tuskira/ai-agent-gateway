@@ -411,6 +411,41 @@ describe('LoginPage', () => {
       expect(screen.getByLabelText('Password')).toBeInTheDocument()
     })
 
+    it('shows an OIDC and a SAML provider the same way', async () => {
+      stubApi({
+        'GET /health': () => jsonResponse(HEALTH),
+        'GET /auth/config': () =>
+          jsonResponse({
+            ...AUTH_CONFIG,
+            sso_providers: [
+              {
+                name: 'corp',
+                display_name: 'Corp SSO',
+                start_url: '/api/v1/auth/oidc/corp/start',
+                protocol: 'oidc',
+              },
+              {
+                name: 'okta',
+                display_name: 'Okta',
+                start_url: '/api/v1/auth/saml/okta/start',
+                protocol: 'saml',
+              },
+            ],
+          }),
+        'GET /auth/me': notSignedIn,
+      })
+      renderLogin()
+
+      expect(
+        await screen.findByRole('link', { name: 'Sign in with Corp SSO' }),
+      ).toHaveAttribute('href', '/api/v1/auth/oidc/corp/start?return_to=%2F')
+      expect(screen.getByRole('link', { name: 'Sign in with Okta' })).toHaveAttribute(
+        'href',
+        '/api/v1/auth/saml/okta/start?return_to=%2F',
+      )
+      expect(screen.getAllByRole('link', { name: /^Sign in with / })).toHaveLength(2)
+    })
+
     it('shows no SSO section when the gateway lists no provider', async () => {
       stubApi({
         'GET /health': () => jsonResponse(HEALTH),

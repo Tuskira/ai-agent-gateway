@@ -16,7 +16,7 @@ export interface AuthConfig {
    * username up across tenants and answers 409 `tenant_required` only when
    * it exists in more than one. Absent on older gateways (tenant required). */
   tenant_optional?: boolean
-  /** Single sign-on (OIDC) providers, one "Sign in with ..." button each.
+  /** Single sign-on (OIDC or SAML) providers, one "Sign in with ..." button each.
    * Absent on older gateways. */
   sso_providers?: SsoProvider[]
 }
@@ -27,6 +27,9 @@ export interface SsoProvider {
   name: string
   display_name: string
   start_url: string
+  /** 'oidc' or 'saml'; absent on older gateways. The console treats every
+   * provider the same way. */
+  protocol?: 'oidc' | 'saml'
 }
 
 /** The failure codes a single sign-on callback redirects back with

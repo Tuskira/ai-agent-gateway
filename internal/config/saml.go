@@ -180,7 +180,7 @@ func (s SAML) validate(globalSessionMax time.Duration) error {
 			return fmt.Errorf("%s: set exactly one of idp_metadata_url, idp_metadata_xml and idp_metadata_file", at)
 		}
 		if p.IdPMetadataURL != "" {
-			if _, err := checkOIDCURL("idp_metadata_url", p.IdPMetadataURL); err != nil {
+			if err := checkSAMLMetadataURL(p.IdPMetadataURL); err != nil {
 				return fmt.Errorf("%s: %w", at, err)
 			}
 		}
@@ -227,6 +227,20 @@ func (s SAML) validate(globalSessionMax time.Duration) error {
 		}
 	}
 	return nil
+}
+
+// checkSAMLMetadataURL is checkOIDCURL except that a query string is
+// allowed: Entra ID publishes an application's metadata (with that
+// application's own signing certificate) only at
+// .../federationmetadata.xml?appid=<application id>.
+func checkSAMLMetadataURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("idp_metadata_url %q must be an absolute URL with no userinfo or fragment", raw)
+	}
+	u.RawQuery = ""
+	_, err = checkOIDCURL("idp_metadata_url", u.String())
+	return err
 }
 
 // validateSSONames refuses a provider name used by both protocols: names

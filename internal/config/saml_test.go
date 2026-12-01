@@ -46,7 +46,12 @@ func TestSAMLValidate(t *testing.T) {
 		{"two metadata sources", func(p *SAMLProvider) { p.IdPMetadataXML = "<x/>" }, "exactly one of idp_metadata_url"},
 		{"blank metadata xml", func(p *SAMLProvider) { p.IdPMetadataURL, p.IdPMetadataXML = "", "  " }, "exactly one of idp_metadata_url"},
 		{"plain http metadata url", func(p *SAMLProvider) { p.IdPMetadataURL = "http://idp.example.com/md" }, "https"},
-		{"metadata url with query", func(p *SAMLProvider) { p.IdPMetadataURL = "https://idp.example.com/md?x=1" }, "absolute URL"},
+		{"entra metadata url with appid query", func(p *SAMLProvider) {
+			p.IdPMetadataURL = "https://login.microsoftonline.com/tid/federationmetadata/2007-06/federationmetadata.xml?appid=abc"
+		}, ""},
+		{"metadata url with fragment", func(p *SAMLProvider) { p.IdPMetadataURL = "https://idp.example.com/md#x" }, "absolute URL"},
+		{"metadata url with userinfo", func(p *SAMLProvider) { p.IdPMetadataURL = "https://u:p@idp.example.com/md" }, "absolute URL"},
+		{"plain http metadata url with query", func(p *SAMLProvider) { p.IdPMetadataURL = "http://idp.example.com/md?x=1" }, "https"},
 		{"huge metadata xml", func(p *SAMLProvider) {
 			p.IdPMetadataURL, p.IdPMetadataXML = "", strings.Repeat("x", 1<<20+1)
 		}, "1 MiB"},

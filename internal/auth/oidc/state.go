@@ -1,12 +1,7 @@
 package oidc
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +9,8 @@ import (
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/sso"
 )
 
 // Login-state cookie names. On an https callback the cookie carries the
@@ -43,59 +40,17 @@ func cookieNameFor(secure bool) string {
 	return StateCookiePlain
 }
 
-func randomString() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
+func randomString() (string, error) { return sso.RandomString() }
 
-func (s *Service) aead() (cipher.AEAD, error) {
-	block, err := aes.NewCipher(s.sealKey)
-	if err != nil {
-		return nil, err
-	}
-	return cipher.NewGCM(block)
-}
-
-// seal encrypts st with AES-256-GCM; the cookie name is the additional
-// data, so a value minted for one name does not open under the other.
+// seal encrypts st (see sso.Sealer: AES-256-GCM, the cookie name is the
+// additional data).
 func (s *Service) seal(st *loginState, cookieName string) (string, error) {
-	plain, err := json.Marshal(st)
-	if err != nil {
-		return "", err
-	}
-	gcm, err := s.aead()
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	out := gcm.Seal(nonce, nonce, plain, []byte(cookieName))
-	return base64.RawURLEncoding.EncodeToString(out), nil
+	return s.sealer.Seal(st, cookieName)
 }
 
 func (s *Service) open(value, cookieName string) (*loginState, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(value)
-	if err != nil {
-		return nil, err
-	}
-	gcm, err := s.aead()
-	if err != nil {
-		return nil, err
-	}
-	if len(raw) < gcm.NonceSize() {
-		return nil, errors.New("short value")
-	}
-	plain, err := gcm.Open(nil, raw[:gcm.NonceSize()], raw[gcm.NonceSize():], []byte(cookieName))
-	if err != nil {
-		return nil, err
-	}
 	var st loginState
-	if err := json.Unmarshal(plain, &st); err != nil {
+	if err := s.sealer.Open(value, cookieName, &st); err != nil {
 		return nil, err
 	}
 	return &st, nil

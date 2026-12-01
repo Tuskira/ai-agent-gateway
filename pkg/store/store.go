@@ -221,8 +221,8 @@ type UserSession struct {
 	IP        string
 
 	// AuthMethod is how the session was started: SessionAuthPassword
-	// (POST /auth/login) or SessionAuthOIDC (single sign-on). "" is read
-	// as SessionAuthPassword.
+	// (POST /auth/login), SessionAuthOIDC or SessionAuthSAML (single
+	// sign-on). "" is read as SessionAuthPassword.
 	AuthMethod string
 }
 
@@ -230,6 +230,7 @@ type UserSession struct {
 const (
 	SessionAuthPassword = "password"
 	SessionAuthOIDC     = "oidc"
+	SessionAuthSAML     = "saml"
 )
 
 // UserIdentity links one identity at an OIDC issuer to one console user:

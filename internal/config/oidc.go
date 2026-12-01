@@ -225,39 +225,16 @@ func (o OIDC) validate(globalSessionMax time.Duration) error {
 		if p.EmailClaim != "" && !reOIDCClaim.MatchString(p.EmailClaim) {
 			return fmt.Errorf("%s: email_claim %q must match %s", at, p.EmailClaim, reOIDCClaim)
 		}
-		if strings.TrimSpace(p.Tenant) == "" {
-			return fmt.Errorf("%s: tenant is required", at)
-		}
-		if len(p.AllowedEmailDomains) == 0 {
-			return fmt.Errorf("%s: allowed_email_domains is required", at)
-		}
-		for _, d := range p.AllowedEmailDomains {
-			if !reOIDCDomain.MatchString(strings.ToLower(d)) {
-				return fmt.Errorf("%s: allowed_email_domains entry %q is not a domain name (no wildcards, no trailing dot)", at, d)
-			}
+		if err := validateSSOTarget(at, p.Tenant, p.AllowedEmailDomains); err != nil {
+			return err
 		}
 		if !p.VerifiedEmailRequired() && strings.TrimSpace(p.RequiredUpstreamIdP) == "" {
 			return fmt.Errorf("%s: require_verified_email: false needs required_upstream_idp, "+
 				"or any account at the issuer could claim an unverified address", at)
 		}
 
-		switch p.Provision {
-		case "", OIDCProvisionExisting:
-			if p.JITRole != "" {
-				return fmt.Errorf("%s: jit_role is only valid with provision: jit", at)
-			}
-		case OIDCProvisionJIT:
-			switch p.JITRole {
-			case "", "viewer", "admin":
-			default:
-				return fmt.Errorf("%s: jit_role %q must be viewer or admin", at, p.JITRole)
-			}
-		default:
-			return fmt.Errorf("%s: provision %q must be existing or jit", at, p.Provision)
-		}
-
-		if p.SessionMax < 0 || p.SessionMax > globalSessionMax {
-			return fmt.Errorf("%s: session_max (%s) must be between 0 and auth.session_max (%s)", at, p.SessionMax, globalSessionMax)
+		if err := validateSSOProvision(at, p.Provision, p.JITRole, p.SessionMax, globalSessionMax); err != nil {
+			return err
 		}
 	}
 	return nil

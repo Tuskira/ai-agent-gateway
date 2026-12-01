@@ -9,19 +9,13 @@ import (
 	"time"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
+
+	"github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/sso"
 )
 
-// Identity is a verified ID token's subject, as the handler needs it.
-type Identity struct {
-	Provider string
-	Issuer   string
-	Subject  string
-	// Email is lowercased and passed the provider's domain rule.
-	Email         string
-	EmailVerified bool
-	// Name is the token's "name" claim (display name for a new user).
-	Name string
-}
+// Identity is a verified ID token's subject, as the handler needs it
+// (the protocol-neutral sso.Identity).
+type Identity = sso.Identity
 
 // maxIssuedAtSkew is how far in the future an ID token's iat may be.
 const maxIssuedAtSkew = 5 * time.Minute
@@ -120,34 +114,10 @@ func emailVerified(raw json.RawMessage) bool {
 	return false
 }
 
-// NormalizeEmail lowercases an email claim and checks it: printable ASCII
-// with no spaces, exactly one "@" with a non-empty local part, at most 254
-// bytes, and a domain that is exactly one of allowed (already lowercase).
-// Subdomains, a trailing dot and IDN look-alikes therefore never match.
+// NormalizeEmail lowercases an email claim and checks it against the
+// allowed domains (see sso.NormalizeEmail).
 func NormalizeEmail(raw string, allowed map[string]bool) (string, error) {
-	if raw == "" {
-		return "", errors.New("no email claim")
-	}
-	if len(raw) > 254 {
-		return "", errors.New("email longer than 254 bytes")
-	}
-	for i := 0; i < len(raw); i++ {
-		if c := raw[i]; c <= 0x20 || c >= 0x7f {
-			return "", errors.New("email contains a space, control or non-ASCII character")
-		}
-	}
-	email := strings.ToLower(raw)
-	if strings.Count(email, "@") != 1 {
-		return "", errors.New("email must contain exactly one @")
-	}
-	local, domain, _ := strings.Cut(email, "@")
-	if local == "" || domain == "" {
-		return "", errors.New("email has an empty local part or domain")
-	}
-	if !allowed[domain] {
-		return "", fmt.Errorf("email domain %q is not allowed", domain)
-	}
-	return email, nil
+	return sso.NormalizeEmail(raw, allowed)
 }
 
 // identityEntry is one element of Cognito's "identities" claim.

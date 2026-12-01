@@ -44,9 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pkg/auth.AuthMethodSAML`, accepted by `Principal.IsUser`).
 - Postgres migration `000018` widens the `user_sessions.auth_method`
   check to `saml` and adds the tenant-scoped `sso_assertion_uses` table.
-- The OIDC "sso login refused" log line gains a `protocol` field, and the
-  SSO error text it logs starts with `sso:` instead of `oidc:`. Audit
-  details are unchanged.
+- The OIDC "sso login refused" log line gains a `protocol` field, and its
+  `error` is capped at 512 bytes; the "sso start failed" line's error text
+  starts with `sso:` instead of `oidc:`. Audit details are unchanged.
 
 ## [0.14.0] - 2026-11-25
 

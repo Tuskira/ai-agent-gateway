@@ -182,7 +182,12 @@ turns SAML off. Like `auth.oidc.providers`, set it in the YAML file or as
 **one JSON array** in `GATEWAY_AUTH_SAML_PROVIDERS` (same keys; it replaces
 the file's list, and an unknown key fails startup). Every problem below
 fails startup, and so does a SAML provider on a store that cannot record
-one-time assertion use (the built-in Postgres store can).
+one-time assertion use (the built-in Postgres store can). The exception is
+metadata fetched from `idp_metadata_url`: it is only fetched and checked
+on the first login, so problems in it (an aggregate without
+`idp_entity_id`, another entity than `idp_entity_id`, no
+`IDPSSODescriptor`, no signing certificate) make that login fail with
+`sso_error=provider` and are logged.
 
 | Key (per provider) | Type | Default | Meaning |
 |---|---|---|---|

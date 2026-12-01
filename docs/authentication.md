@@ -716,8 +716,9 @@ SimpleSign.
   makes the assertion invalid.
 - **One-time use, across replicas.** After every other check passes, the
   assertion is recorded in Postgres (`sso_assertion_uses`, keyed by tenant,
-  provider and a hash of the IdP entity ID and assertion ID, kept until the
-  assertion would expire anyway). A second use is refused (`token`) by any
+  provider and a hash of the IdP entity ID and assertion ID, kept 5 minutes
+  past the moment the assertion would be refused anyway, so clock skew
+  between replicas cannot reopen it). A second use is refused (`token`) by any
   replica, even with the original login-state cookie. The gateway refuses
   to start with SAML providers on a store that cannot do this; there is no
   in-memory fallback.

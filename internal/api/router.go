@@ -18,6 +18,7 @@ import (
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/api/httpx"
 	internalauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth"
 	oidcauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/oidc"
+	samlauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/saml"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/session"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/config"
 	dataplaneheaders "github.com/Tuskira/tusk-ai-secured-gateway/internal/dataplane/headers"
@@ -72,6 +73,10 @@ type Deps struct {
 	// /auth/oidc/{provider}/start and .../callback, and /auth/config's
 	// sso_providers). Nil when no provider is configured.
 	OIDC *oidcauth.Service
+	// SAML backs SAML single sign-on for console users (GET
+	// /auth/saml/{provider}/start, POST .../acs, GET .../metadata, and
+	// /auth/config's sso_providers). Nil: none configured.
+	SAML *samlauth.Service
 
 	// Store is the control-plane persistence layer backing tenants,
 	// API keys, credentials, connectors, agent profiles, console users
@@ -334,6 +339,7 @@ func buildRoutes(deps Deps) []routeSpec {
 		IngestRateLimiter: deps.IngestRateLimiter,
 		Console:           deps.Console,
 		OIDC:              deps.OIDC,
+		SAML:              deps.SAML,
 	}
 	if deps.RateLimiter != nil {
 		// Only when set: a nil *RateLimiter in the interface would be a
@@ -357,6 +363,7 @@ func buildRoutes(deps Deps) []routeSpec {
 	ingestH := handlers.Ingest{Deps: hdeps}
 	authH := handlers.Auth{Deps: hdeps}
 	oidcH := handlers.OIDC{Deps: hdeps}
+	samlH := handlers.SAML{Deps: hdeps}
 	usersH := handlers.Users{Deps: hdeps}
 	docs := &handlers.Docs{}
 
@@ -397,6 +404,9 @@ func buildRoutes(deps Deps) []routeSpec {
 		{Method: http.MethodPost, Pattern: "/auth/login", Tag: "auth", Summary: "Log in with tenant, username and password; sets the session cookie", Public: true, Handler: authH.Login},
 		{Method: http.MethodGet, Pattern: "/auth/oidc/{provider}/start", Tag: "auth", Summary: "Start a single sign-on (OIDC) login: sets the login-state cookie and redirects to the identity provider", Public: true, Handler: oidcH.Start},
 		{Method: http.MethodGet, Pattern: "/auth/oidc/{provider}/callback", Tag: "auth", Summary: "Single sign-on (OIDC) callback: verifies the login and sets the session cookie, or redirects to the login page with sso_error", Public: true, Handler: oidcH.Callback},
+		{Method: http.MethodGet, Pattern: "/auth/saml/{provider}/start", Tag: "auth", Summary: "Start a SAML single sign-on login: sets the login-state cookie and redirects to the IdP (HTTP-Redirect AuthnRequest)", Public: true, Handler: samlH.Start},
+		{Method: http.MethodPost, Pattern: "/auth/saml/{provider}/acs", Tag: "auth", Summary: "SAML assertion consumer service (HTTP-POST): verifies the response and sets the session cookie, or redirects to the login page with sso_error", Public: true, Handler: samlH.ACS},
+		{Method: http.MethodGet, Pattern: "/auth/saml/{provider}/metadata", Tag: "auth", Summary: "SAML service provider metadata for this provider", Public: true, Handler: samlH.Metadata},
 		{Method: http.MethodPost, Pattern: "/auth/logout", Tag: "auth", Summary: "Revoke the current session and clear the cookie", Handler: authH.Logout},
 		{Method: http.MethodGet, Pattern: "/auth/me", Tag: "auth", Summary: "The caller's Principal (and, for a console user, the account and CSRF token)", Handler: authH.Me},
 		{Method: http.MethodPost, Pattern: "/auth/password", Tag: "auth", Summary: "Change your own password (console user session only)", Handler: authH.ChangePassword},

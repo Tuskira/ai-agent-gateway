@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `error` is capped at 512 bytes; the "sso start failed" line's error text
   starts with `sso:` instead of `oidc:`. Audit details are unchanged.
 
+### Security
+
+- Build with Go 1.27.4 (`go.mod`, `detection/go.mod`) for the Go standard-library
+  security fixes in 1.27.2 to 1.27.4.
+
 ## [0.14.0] - 2026-11-25
 
 ### Added

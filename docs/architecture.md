@@ -868,7 +868,8 @@ for the security-relevant ones in detail):
 
 - No OIDC authenticator for programs: the MCP and LLM planes take API keys
   only. Console users can sign in with username/password or single sign-on
-  (OIDC, [authentication.md](authentication.md#single-sign-on-oidc)).
+  (OIDC, [authentication.md](authentication.md#single-sign-on-oidc), or
+  SAML 2.0, [authentication.md](authentication.md#single-sign-on-saml)).
 - No Redis-backed tool cache or connector health: the `redis` section
   feeds only the session store. The tool cache stays on Postgres (already
   shared by every replica) and router health stays per process (a

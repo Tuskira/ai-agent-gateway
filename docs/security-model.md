@@ -765,8 +765,15 @@ and model-registry changes are not announced this way.
   (`Destination`, `Recipient`), and is within its time bounds (fixed
   180-second skew). The ACS reads only the HTTP-POST form, so it never
   makes an outbound call on the caller's behalf (no artifact resolution).
-  The address in `email_attribute` is treated as verified, so it must be an
-  attribute users cannot edit at the IdP. Assertions are single use:
+  SAML has no `email_verified`, so by default the address in
+  `email_attribute` is not proven: a first login links by email only to
+  users with no usable password (SSO-only), never to a password account
+  (`link_required`). `trust_email_attribute: true` treats it as verified;
+  set it only when users cannot edit that attribute at the IdP. Without
+  `subject_attribute`, the NameID that keys the identity link must be
+  persistent or the configured `name_id_format`, so a recycled email
+  NameID does not inherit the old link. IdP metadata fetched by URL never
+  follows a redirect off https. Assertions are single use:
 
   | Replay attempt | Result |
   |---|---|
@@ -779,7 +786,9 @@ and model-registry changes are not announced this way.
   with SAML configured. The login-state cookie is `SameSite=None` because
   the IdP's response is a cross-site POST; a forged cross-site POST still
   needs the 256-bit `RelayState` and the request ID sealed in the cookie,
-  and the IdP's signature.
+  and the IdP's signature, and the ACS clears the cookie only after
+  matching the `RelayState`, so such a POST cannot cancel a login in
+  flight.
 - **A key is only confined to a profile if you bind it.** Without a
   binding, profile enforcement is driven by the caller-supplied
   `X-Agent-Profile-Name` header, checked against the tenant's profiles —

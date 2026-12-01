@@ -583,6 +583,42 @@ func TestFinishDestinationAndRecipient(t *testing.T) {
 	})
 }
 
+// A login started on the second ACS host (directly, or behind a proxy that
+// sets X-Forwarded-Host, as the detection console does) completes: Finish
+// checks Destination and Recipient against the ACS sealed in the cookie,
+// not the first configured one.
+func TestFinishThroughOtherACSHost(t *testing.T) {
+	for name, start := range map[string][]string{
+		"direct":           {otherHost},
+		"X-Forwarded-Host": {"https://unknown.example.com", "X-Forwarded-Host", "other.example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			authURL, c := r.begin(start[0], "/after", start[1:]...)
+			resp, relay := r.idp.Respond(t, authURL, alice, samltest.Opts{SignResponse: true})
+			raw, err := base64.StdEncoding.DecodeString(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got crewsaml.Response
+			if err := xml.Unmarshal(raw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Destination != otherHost+acsPath || got.Assertion == nil ||
+				got.Assertion.Subject.SubjectConfirmations[0].SubjectConfirmationData.Recipient != otherHost+acsPath {
+				t.Fatalf("IdP answered Destination %q; want both Destination and Recipient %s", got.Destination, otherHost+acsPath)
+			}
+			res, err := r.post(url.Values{"SAMLResponse": {resp}, "RelayState": {relay}}, c)
+			if err != nil {
+				t.Fatalf("Finish: %v", err)
+			}
+			if res.Identity.Subject != "00u-alice" || res.Identity.Email != "alice@example.com" || res.ReturnTo != "/after" {
+				t.Errorf("result = %+v %+v", res, res.Identity)
+			}
+		})
+	}
+}
+
 func TestFinishReplay(t *testing.T) {
 	r := newRig(t)
 	authURL, c := r.begin(console, "/")

@@ -740,6 +740,8 @@ type Auth struct {
 
 	// OIDC configures single sign-on for console users (see OIDC).
 	OIDC OIDC `yaml:"oidc"`
+	// SAML configures SAML 2.0 single sign-on for console users (see SAML).
+	SAML SAML `yaml:"saml"`
 
 	// DevMode configures the dev-mode gap-filling Authenticator
 	// (internal/auth/devmode). Must never be enabled outside local
@@ -1245,7 +1247,7 @@ func overlayStruct(v reflect.Value, prefix string) error {
 		}
 		if t.Field(i).Tag.Get("env") == "json" {
 			// A list of objects that has to be settable from the
-			// environment (auth.oidc.providers) opts in with env:"json":
+			// environment (auth.oidc.providers, auth.saml.providers) opts in with env:"json":
 			// the variable holds the whole value as JSON, which is YAML, so
 			// it decodes strictly through the same yaml tags as the file.
 			ptr := reflect.New(fv.Type())
@@ -1446,6 +1448,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("auth: session_idle (%s) must not exceed session_max (%s)", c.Auth.SessionIdle, c.Auth.SessionMax)
 	}
 	if err := c.Auth.OIDC.validate(c.Auth.SessionMax); err != nil {
+		return err
+	}
+	if err := c.Auth.SAML.validate(c.Auth.SessionMax); err != nil {
+		return err
+	}
+	if err := validateSSONames(c.Auth.OIDC, c.Auth.SAML); err != nil {
 		return err
 	}
 

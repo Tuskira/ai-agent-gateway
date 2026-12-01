@@ -102,7 +102,9 @@ func (s *Service) Begin(p *Provider, r *http.Request, returnTo string) (string, 
 
 // ClearStateCookies returns the cookies that delete both login-state cookie
 // names (with the attributes they were set with, so the browser matches
-// them); the ACS sets them on every answer.
+// them); the ACS sets them once this browser's login state has been
+// opened and matched (never on a refusal with code "state", which any
+// third-party page can provoke).
 func ClearStateCookies() []*http.Cookie {
 	return []*http.Cookie{
 		{Name: StateCookieSecure, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteNoneMode},

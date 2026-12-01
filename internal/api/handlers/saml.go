@@ -64,11 +64,14 @@ func (h SAML) Start(w http.ResponseWriter, r *http.Request) {
 // sealed cookie, the RelayState and InResponseTo), not by the CSRF token.
 // On success it answers a small page that navigates to return_to from the
 // gateway's own origin (see sso.WriteCompletePage for why not a 302).
+//
+// The login state is single use, but it is cleared only once Finish has
+// opened this browser's state and matched the posted RelayState (success,
+// or a refusal with a code other than "state"). Any page can make the
+// browser POST here cross-site, and the secure state cookie is
+// SameSite=None, so clearing it on a blind POST would let a third party
+// break a login in flight.
 func (h SAML) ACS(w http.ResponseWriter, r *http.Request) {
-	// The login state is single use: cleared on every answer.
-	for _, c := range samlauth.ClearStateCookies() {
-		http.SetCookie(w, c)
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
 
@@ -105,10 +108,21 @@ func (h SAML) ACS(w http.ResponseWriter, r *http.Request) {
 		if !errors.As(err, &se) {
 			se = &sso.Error{Code: sso.CodeProvider, Err: err}
 		}
+		if se.Code != sso.CodeState {
+			clearSAMLState(w)
+		}
 		h.ssoFail(w, r, sso.ProtocolSAML, tenant.ID, p.Name, "", "", se)
 		return
 	}
+	clearSAMLState(w)
 	h.completeSSOLogin(w, r, p.Policy(), tenant, res.Identity, res.ReturnTo)
+}
+
+// clearSAMLState deletes both login-state cookies.
+func clearSAMLState(w http.ResponseWriter) {
+	for _, c := range samlauth.ClearStateCookies() {
+		http.SetCookie(w, c)
+	}
 }
 
 // Metadata handles GET /api/v1/auth/saml/{provider}/metadata: the

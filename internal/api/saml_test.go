@@ -448,6 +448,52 @@ func TestSAMLLockoutRules(t *testing.T) {
 	}
 }
 
+// stateCleared reports whether the answer deletes a login-state cookie.
+func stateCleared(w *httptest.ResponseRecorder) bool {
+	for _, name := range []string{samlauth.StateCookieSecure, samlauth.StateCookiePlain} {
+		if c := cookieNamed(w, name); c != nil && c.MaxAge < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Any page can make the browser POST to the ACS cross-site, and the
+// secure state cookie is SameSite=None: a blind POST must not delete the
+// login state of a login in flight. Only an answer that opened this
+// browser's state and matched its RelayState clears it.
+func TestSAMLBlindACSPostKeepsLoginState(t *testing.T) {
+	e := newSAMLEnv(t)
+	e.user("alice@example.com", "viewer")
+	loc, c := e.start("/")
+	form := "application/x-www-form-urlencoded"
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"no form":               e.postACS(samlACS, "", form, c),
+		"no SAMLResponse":       e.postACS(samlACS, "RelayState=x", form, c),
+		"wrong content type":    e.postACS(samlACS, `{"a":1}`, "application/json", c),
+		"mismatched RelayState": e.postACS(samlACS, url.Values{"SAMLResponse": {"x"}, "RelayState": {"guess"}}.Encode(), form, c),
+		"no cookie":             e.postACS(samlACS, "SAMLResponse=x&RelayState=y", form),
+	} {
+		wantSSOError(t, w, "state")
+		if stateCleared(w) {
+			t.Errorf("%s: the answer deletes the login-state cookie", name)
+		}
+	}
+	// The real response still completes the login.
+	resp, relay := e.idp.Respond(t, loc, samlUser("00u-alice", "alice@example.com"), samltest.Opts{})
+	w := e.postACS(samlACS, url.Values{"SAMLResponse": {resp}, "RelayState": {relay}}.Encode(), form, c)
+	if w.Code != http.StatusOK || !stateCleared(w) {
+		t.Fatalf("real response = %d (Location %q), state cleared %v", w.Code, w.Header().Get("Location"), stateCleared(w))
+	}
+
+	// A refusal after the state matched (a bad signature) clears it.
+	w = e.login(samlUser("00u-alice", "alice@example.com"), "/", samltest.Opts{NoAssertionSignature: true})
+	wantSSOError(t, w, "token")
+	if !stateCleared(w) {
+		t.Error("a refusal after the state matched kept the login-state cookie")
+	}
+}
+
 func TestSAMLBodyLimitAndUnknownProvider(t *testing.T) {
 	e := newSAMLEnv(t)
 	_, c := e.start("/")

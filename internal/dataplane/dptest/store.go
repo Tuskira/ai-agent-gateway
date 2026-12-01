@@ -40,6 +40,8 @@ type Store struct {
 	audit    []*store.AuthAuditEntry
 	idents   map[string]*store.UserIdentity
 
+	ssoUses ssoAssertionUses
+
 	nextID int
 }
 

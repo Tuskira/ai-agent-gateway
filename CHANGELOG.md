@@ -24,7 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   login started in this browser, `Destination`/`Recipient`, time bounds
   (fixed 180 s skew) and one-time use across replicas. A verified login
   takes the OIDC path (user matching, provisioning, link rules, audit
-  `saml:<provider>`, session and CSRF). Not supported: IdP-initiated login,
+  `saml:<provider>`, session and CSRF). SAML has no `email_verified`, so
+  a first login links by email only to users without a usable password
+  (others get `link_required`) unless the provider sets
+  `trust_email_attribute: true`. Not supported: IdP-initiated login,
   encrypted assertions, single logout. See docs/authentication.md.
 - `GET /api/v1/auth/config` `sso_providers` entries carry `protocol`
   (`oidc` or `saml`).

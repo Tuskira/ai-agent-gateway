@@ -198,6 +198,7 @@ one-time assertion use (the built-in Postgres store can).
 | `name_id_format` | string | `persistent` | NameID format requested: `persistent`, `email` or `unspecified`. A transient NameID is always refused unless `subject_attribute` is set. |
 | `subject_attribute` | string | `""` | Attribute holding the stable user id recorded on the identity link instead of the NameID (one value, at most 512 bytes). |
 | `email_attribute` | string | `email` | `Name` of the attribute holding the user's address (exact match, not `FriendlyName`); exactly one value. Use an attribute users cannot edit at the IdP. |
+| `trust_email_attribute` | bool | `false` | The IdP vouches for `email_attribute` (users cannot edit it there), so a first login may link by email to a user with a usable password. When `false`, a first login links by email only to users without a usable password (SSO-only or just in time); a user with a password is refused (`link_required`). SAML's stand-in for OIDC's `email_verified`. |
 | `name_attribute` | string | `""` | Attribute giving a just-in-time user's display name. |
 | `allow_sha1_signatures` | bool | `false` | Accept RSA-SHA1 / SHA-1 XML signatures. |
 | `tenant` | string | required | As for OIDC. |

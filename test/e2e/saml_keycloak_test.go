@@ -193,11 +193,14 @@ func TestSAMLKeycloakEndToEnd(t *testing.T) {
 			"name": name, "display_name": "Keycloak SAML " + name, "idp_metadata_url": mdURL,
 			"acs_url": acs, "tenant": "saml-e2e", "allowed_email_domains": []string{"example.com"},
 			"provision": providers[name],
+			// alice has a password: only a provider that trusts the email
+			// attribute may link her by email (kc-jit refuses bob below).
+			"trust_email_attribute": name == "keycloak",
 		})
 	}
 	for _, u := range [][2]string{
 		{"alice", "alice@example.com"}, {"nobody", "nobody@example.com"},
-		{"nina", "nina@example.com"}, {"eve", "eve@evil.example.net"},
+		{"nina", "nina@example.com"}, {"eve", "eve@evil.example.net"}, {"bob", "bob@example.com"},
 	} {
 		kc.user(u[0], u[1])
 	}
@@ -229,6 +232,10 @@ func TestSAMLKeycloakEndToEnd(t *testing.T) {
 	}
 	alice := &store.User{TenantID: tenant.ID, Username: "alice@example.com", PasswordHash: hash, Role: store.UserRoleAdmin, MustChangePassword: true}
 	if err := st.Users().Create(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	bob := &store.User{TenantID: tenant.ID, Username: "bob@example.com", PasswordHash: hash, Role: store.UserRoleAdmin}
+	if err := st.Users().Create(ctx, bob); err != nil {
 		t.Fatal(err)
 	}
 	lastAudit := func(action string) string {
@@ -342,6 +349,7 @@ func TestSAMLKeycloakEndToEnd(t *testing.T) {
 	for _, tc := range []struct{ name, provider, user, code string }{
 		{"unknown user (provision existing)", "keycloak", "nobody", "no_user"},
 		{"disallowed domain", "kc-jit", "eve", "domain"},
+		{"password user, untrusted email attribute", "kc-jit", "bob", "link_required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBrowser(t, gwHost)

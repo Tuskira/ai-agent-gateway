@@ -674,10 +674,10 @@ Failures redirect to `/login?sso_error=<code>` with the same codes as OIDC:
 | `token` | The response failed a check (below), including a replayed assertion, a form carrying `SAMLart`, `SigAlg` or `Signature` (other bindings), a missing or transient NameID, or a bad `subject_attribute` |
 | `domain` | The email attribute is missing, has several values, is malformed, or its domain is not in `allowed_email_domains` |
 | `no_user`, `disabled`, `linked`, `role` | As for OIDC |
+| `link_required` | `trust_email_attribute` is off and the matching user has a usable password, so the email may not link to it (see [Mapping a SAML identity to a user](#mapping-a-saml-identity-to-a-user)) |
 | `provider` | Unknown provider, unknown tenant, IdP metadata unavailable, no HTTP-Redirect SSO endpoint, the IdP answered a non-Success status (the user cancelled, or the IdP refused them), or the one-time-use store is down |
 
-`unverified`, `idp` and `link_required` never occur for SAML (see
-[Mapping to a user](#mapping-a-saml-identity-to-a-user)).
+`unverified` and `idp` never occur for SAML.
 
 ### What is checked
 
@@ -743,15 +743,24 @@ provider name, IdP entity ID, subject); the rules are those of
 [Mapping to a user](#mapping-to-a-user), including JIT users,
 `allow_platform_admin` and the discarded temporary password.
 
-SAML has no `email_verified`. The IdP admin chooses which attribute is
-released as `email_attribute`, so the address is treated as **vouched for
-by the IdP**: SAML providers behave like an OIDC provider with
-`require_verified_email: true`, and `link_required` does not apply.
+SAML has no `email_verified`, and many IdPs let users edit the attribute
+released as `email_attribute` (Keycloak's account console, self-service
+profile edits in Okta or Entra ID, guest accounts). So by default the
+address is treated like an **unverified** OIDC email: a first login links
+by email only to a user with no usable password (created `sso_only`, or
+just in time); a user with a password, such as an admin, is refused
+(`link_required`) and keeps password login. To let SAML logins link
+users, either create them SSO-only (see **SSO-only users** above), or
+set `trust_email_attribute: true` on the provider: the address is then
+**vouched for by the IdP**, as with an OIDC provider whose tokens carry
+`email_verified: true`. Logins already linked are matched by subject and
+are not affected.
 
-> **Warning: map `email_attribute` to an attribute users cannot edit at the
-> IdP** (the directory's mail attribute, not a self-service profile field).
-> Whoever controls the released address can sign in as the console user
-> with that username.
+> **Warning: set `trust_email_attribute` only when `email_attribute` is an
+> attribute users cannot edit at the IdP** (the directory's mail attribute,
+> not a self-service profile field). With it set, whoever controls the
+> released address can sign in as the console user with that username,
+> even one with a password.
 
 Set `subject_attribute` when the IdP only issues transient NameIDs: the
 named attribute (one value, at most 512 bytes) is then the stable subject.
@@ -878,7 +887,7 @@ The three routes are public and behind the same per-IP lockout. As for
 OIDC, `state` and `provider` refusals (anything a third-party page could
 make a visitor's browser post, plus IdP-side and store failures) are
 audited but not charged to the IP; `token`, `domain`, `no_user`,
-`disabled`, `linked` and `role` count. Audit details are `saml:<provider>`
+`disabled`, `linked`, `link_required` and `role` count. Audit details are `saml:<provider>`
 (`login_ok`), `saml:<provider>:<code>` (`login_fail`) and
 `role=<role> saml:<provider>` (`user_create`). The server log records the
 library's reason, at most 512 bytes; it never logs the `SAMLResponse`, the

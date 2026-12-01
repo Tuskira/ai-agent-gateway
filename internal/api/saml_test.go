@@ -88,9 +88,13 @@ func newSAMLEnv(t *testing.T, mutate ...func(*config.SAMLProvider)) *samlEnv {
 	return e
 }
 
+// user creates a user of the env's tenant. By default the user is
+// SSO-only (no usable password), which an email match links to under the
+// default trust_email_attribute: false; withTempPassword gives it an
+// admin-issued temporary password instead.
 func (e *samlEnv) user(username, role string, edit ...func(*store.User)) *store.User {
 	e.t.Helper()
-	u := &store.User{TenantID: e.tenant.ID, Username: username, PasswordHash: cHash(e.t, cpwAdmin), Role: role, MustChangePassword: true}
+	u := &store.User{TenantID: e.tenant.ID, Username: username, PasswordHash: password.Unusable, Role: role}
 	for _, f := range edit {
 		f(u)
 	}
@@ -99,6 +103,14 @@ func (e *samlEnv) user(username, role string, edit ...func(*store.User)) *store.
 	}
 	return u
 }
+
+// withTempPassword gives a test user a usable, admin-issued temporary
+// password.
+func (e *samlEnv) withTempPassword(u *store.User) {
+	u.PasswordHash, u.MustChangePassword = cHash(e.t, cpwAdmin), true
+}
+
+func trustEmail(p *config.SAMLProvider) { p.TrustEmailAttribute = true }
 
 func (e *samlEnv) get(path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, ssoConsole+path, nil)
@@ -199,8 +211,8 @@ func TestSAMLAuthConfigListsBothProtocols(t *testing.T) {
 }
 
 func TestSAMLLoginStartsAUserSession(t *testing.T) {
-	e := newSAMLEnv(t)
-	u := e.user("alice@example.com", store.UserRoleViewer)
+	e := newSAMLEnv(t, trustEmail)
+	u := e.user("alice@example.com", store.UserRoleViewer, e.withTempPassword)
 
 	w := e.login(samlUser("00u-alice", "Alice@Example.com"), "/connectors?tab=1")
 	if w.Code != http.StatusOK {
@@ -319,6 +331,40 @@ func TestSAMLRefusals(t *testing.T) {
 				t.Errorf("login_fail audit = %+v, want detail saml:okta:%s", fails, tc.code)
 			}
 		})
+	}
+}
+
+// Without trust_email_attribute the email attribute is treated like an
+// unverified OIDC email: a first login links by email only to a user with
+// no usable password. A user with a password (here an admin) is refused
+// (link_required), so an IdP account that sets its own email attribute
+// cannot take that user over; with the flag set the same login links.
+func TestSAMLLinkToPasswordUserNeedsTrustedEmail(t *testing.T) {
+	e := newSAMLEnv(t)
+	admin := e.user("admin@example.com", store.UserRoleAdmin, e.withTempPassword)
+	wantSSOError(t, e.login(samlUser("00u-attacker", "admin@example.com"), "/"), "link_required")
+	if fails := e.audit("login_fail"); len(fails) != 1 || fails[0].Detail != "saml:okta:link_required" || fails[0].TargetUserID != admin.ID {
+		t.Errorf("login_fail audit = %+v", fails)
+	}
+	if _, err := e.st.UserIdentities().GetBySubject(context.Background(), e.tenant.ID, "okta", e.idp.EntityID, "00u-attacker"); err == nil {
+		t.Error("a refused login created an identity link")
+	}
+	got, _ := e.st.Users().Get(context.Background(), e.tenant.ID, admin.ID)
+	if password.IsUnusable(got.PasswordHash) {
+		t.Error("a refused login discarded the user's password")
+	}
+
+	// An SSO-only user links without the flag.
+	e.user("sso@example.com", store.UserRoleViewer)
+	if w := e.login(samlUser("00u-sso", "sso@example.com"), "/"); w.Code != http.StatusOK {
+		t.Fatalf("SSO-only user: ACS = %d %s", w.Code, w.Header().Get("Location"))
+	}
+
+	// With trust_email_attribute the password user links.
+	e2 := newSAMLEnv(t, trustEmail)
+	e2.user("admin@example.com", store.UserRoleAdmin, e2.withTempPassword)
+	if w := e2.login(samlUser("00u-admin", "admin@example.com"), "/"); w.Code != http.StatusOK {
+		t.Fatalf("trusted email: ACS = %d %s", w.Code, w.Header().Get("Location"))
 	}
 }
 

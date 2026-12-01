@@ -180,7 +180,7 @@ func (p *Provider) identity(a *crewsaml.Assertion, issuer string) (*sso.Identity
 	}
 	return &sso.Identity{
 		Provider: p.Name, Issuer: issuer, Subject: subject,
-		Email: email, EmailVerified: true, Name: name,
+		Email: email, EmailVerified: p.cfg.TrustEmailAttribute, Name: name,
 	}, nil
 }
 

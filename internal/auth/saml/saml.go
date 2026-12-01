@@ -96,9 +96,12 @@ func (p *Provider) Config() config.SAMLProvider { return p.cfg }
 func (p *Provider) EntityID() string { return p.entityID }
 
 // Policy is the user-mapping policy the API handler applies to this
-// provider's logins. SAML has no email_verified: the IdP admin chooses
-// which attribute carries the address, so it is treated as vouched for by
-// the IdP (VerifiedEmailRequired, and every Identity has EmailVerified).
+// provider's logins. SAML has no email_verified, and many IdPs let users
+// edit the attribute that carries the address, so the address is vouched
+// for (VerifiedEmailRequired) only when the provider sets
+// trust_email_attribute. Without it, a first login links by email only to
+// a user with no usable password; a password user is refused
+// (link_required).
 func (p *Provider) Policy() sso.Policy {
 	return sso.Policy{
 		Protocol:              sso.ProtocolSAML,
@@ -107,7 +110,7 @@ func (p *Provider) Policy() sso.Policy {
 		Provision:             p.cfg.Provision,
 		JITRole:               p.cfg.JITRole,
 		AllowPlatformAdmin:    p.cfg.AllowPlatformAdmin,
-		VerifiedEmailRequired: true,
+		VerifiedEmailRequired: p.cfg.TrustEmailAttribute,
 		SessionMax:            p.cfg.SessionMax,
 	}
 }

@@ -272,7 +272,7 @@ func TestFinishHappyPath(t *testing.T) {
 			}
 			id := res.Identity
 			if id.Provider != "okta" || id.Issuer != r.idp.EntityID || id.Subject != "00u-alice" ||
-				id.Email != "alice@example.com" || !id.EmailVerified || id.Name != "Alice Liddell" || res.ReturnTo != "/after" {
+				id.Email != "alice@example.com" || id.EmailVerified || id.Name != "Alice Liddell" || res.ReturnTo != "/after" {
 				t.Errorf("result = %+v %+v", res, id)
 			}
 		})
@@ -285,8 +285,18 @@ func TestPolicy(t *testing.T) {
 	})
 	pol := r.p.Policy()
 	if pol != (sso.Policy{Protocol: "saml", Provider: "okta", TenantRef: "acme", Provision: "jit", JITRole: "admin",
-		AllowPlatformAdmin: true, VerifiedEmailRequired: true, SessionMax: time.Hour}) {
+		AllowPlatformAdmin: true, VerifiedEmailRequired: false, SessionMax: time.Hour}) {
 		t.Errorf("Policy = %+v", pol)
+	}
+
+	// trust_email_attribute vouches for the address.
+	r = newRig(t, func(c *config.SAMLProvider) { c.TrustEmailAttribute = true })
+	if !r.p.Policy().VerifiedEmailRequired {
+		t.Error("trust_email_attribute: VerifiedEmailRequired = false")
+	}
+	res, err := r.login(alice, samltest.Opts{})
+	if err != nil || !res.Identity.EmailVerified {
+		t.Errorf("trust_email_attribute: result = %+v, %v; want EmailVerified", res, err)
 	}
 }
 

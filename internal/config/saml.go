@@ -72,6 +72,15 @@ type SAMLProvider struct {
 	// value. SAML has no email_verified: map it to an attribute users
 	// cannot edit at the IdP.
 	EmailAttribute string `yaml:"email_attribute"`
+	// TrustEmailAttribute declares that users cannot change the
+	// email_attribute value at the IdP, so a first login may link by email
+	// to a console user who has a usable password. Default false: a first
+	// login links by email only to users without a usable password
+	// (created SSO-only, or just in time), and a user with a password is
+	// refused (link_required) until an admin makes the user SSO-only or
+	// sets this. It plays the part of OIDC's email_verified, which SAML
+	// does not have.
+	TrustEmailAttribute bool `yaml:"trust_email_attribute"`
 	// NameAttribute, optional, gives a just-in-time user's display name.
 	NameAttribute string `yaml:"name_attribute"`
 	// AllowSHA1Signatures accepts rsa-sha1 / sha1 XML signatures. Default

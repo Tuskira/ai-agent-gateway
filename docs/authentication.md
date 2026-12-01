@@ -776,7 +776,7 @@ named attribute (one value, at most 512 bytes) is then the stable subject.
 
 | Cookie | Set by | Attributes |
 |---|---|---|
-| `__Host-gw_saml` (https ACS) or `gw_saml` (plain-http loopback ACS) | `start` | `HttpOnly`, `Path=/`, 10 minutes. `__Host-gw_saml` is `Secure; SameSite=None`; `gw_saml` has no `SameSite`. Cleared by every ACS answer. |
+| `__Host-gw_saml` (https ACS) or `gw_saml` (plain-http loopback ACS) | `start` | `HttpOnly`, `Path=/`, 10 minutes. `__Host-gw_saml` is `Secure; SameSite=None`; `gw_saml` has no `SameSite`. Cleared by the ACS once it has opened the cookie and matched the posted `RelayState` (on success, or a later refusal); a `state` refusal leaves it, so a forged cross-site POST cannot cancel a login in flight. |
 | `gw_session` | `acs` | As for password login and OIDC. |
 
 The login-state cookie is sealed like the OIDC one, under its own derived

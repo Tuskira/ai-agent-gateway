@@ -188,7 +188,7 @@ one-time assertion use (the built-in Postgres store can).
 |---|---|---|---|
 | `name` | string | required | Slug used in the provider's URLs (`/api/v1/auth/saml/<name>/start`, `.../acs`, `.../metadata`), identity links and audit rows: lowercase letters, digits, `-`, at most 32. Unique across OIDC and SAML providers. |
 | `display_name` | string | `name` | Button label: "Sign in with &lt;display_name&gt;". At most 64 bytes. |
-| `idp_metadata_url` | string | — | The IdP's metadata URL, fetched on the first login and refreshed hourly (a failed refresh keeps the previous metadata). `https` (a query string is allowed, e.g. Entra ID's `?appid=`); plain `http` only on a loopback host. Reached through the [egress](#egress-outbound-request-policy) guard. At most 1 MiB. |
+| `idp_metadata_url` | string | — | The IdP's metadata URL, fetched on the first login and refreshed hourly (a failed refresh keeps the previous metadata). `https` (a query string is allowed, e.g. Entra ID's `?appid=`); plain `http` only on a loopback host. Reached through the [egress](#egress-outbound-request-policy) guard. Redirects never leave `https` (a plain-`http` hop is followed only from a plain-`http` loopback URL, on the same host). At most 1 MiB. |
 | `idp_metadata_xml` | string | — | The IdP's metadata inline, at most 1 MiB, parsed at startup. |
 | `idp_metadata_file` | string | — | A file holding the IdP's metadata, read and parsed at startup. Exactly one of the three metadata keys. The metadata must describe an IdP with at least one signing certificate. |
 | `idp_entity_id` | string | `""` | Picks the IdP out of an aggregate (`EntitiesDescriptor`, required then) and pins it: metadata naming another entity is refused. At most 1024 bytes. |

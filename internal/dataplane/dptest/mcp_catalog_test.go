@@ -15,3 +15,7 @@ func TestMCPCatalogConformance(t *testing.T) {
 func TestUserIdentitiesConformance(t *testing.T) {
 	storetest.RunUserIdentities(t, func(*testing.T) store.Store { return dptest.New() })
 }
+
+func TestSSOAssertionUsesConformance(t *testing.T) {
+	storetest.RunSSOAssertionUses(t, func(*testing.T) store.Store { return dptest.New() })
+}

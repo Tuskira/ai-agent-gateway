@@ -32,7 +32,7 @@ type Principal struct {
 	Email        string
 	Roles        []string // "admin" | "platform-admin" | "agent" | "viewer" (+ custom)
 
-	AuthMethod string // "apikey" | "session" | "oidc" | "dev"
+	AuthMethod string // "apikey" | "session" | "oidc" | "saml" | "dev"
 	KeyID      string // api_keys.id when AuthMethod == "apikey"
 	// ProfileID is the agent profile the API key is bound to (empty when
 	// unbound). The MCP plane enforces it and ignores/rejects the
@@ -50,8 +50,8 @@ type Principal struct {
 	StrictModels *bool
 
 	// The fields below are set only for a console user logged in with a
-	// session cookie (IsUser: AuthMethod is AuthMethodSession or
-	// AuthMethodOIDC). Subject is then the user id.
+	// session cookie (IsUser: AuthMethod is AuthMethodSession,
+	// AuthMethodOIDC or AuthMethodSAML). Subject is then the user id.
 	Username           string
 	SessionID          string // user_sessions.id (the token hash)
 	CSRFToken          string // the session's double-submit CSRF token
@@ -113,11 +113,17 @@ const AuthMethodSession = "session"
 // session, CSRF and role handling.
 const AuthMethodOIDC = "oidc"
 
+// AuthMethodSAML is Principal.AuthMethod for a console user authenticated
+// by a session cookie that a single sign-on (SAML) login started. Such a
+// principal is a console user like any other (IsUser), with the same
+// session, CSRF and role handling.
+const AuthMethodSAML = "saml"
+
 // IsUser reports whether p is a console user (a session cookie, however
 // the session was started) rather than an API key or another machine
 // identity.
 func (p *Principal) IsUser() bool {
-	return p != nil && (p.AuthMethod == AuthMethodSession || p.AuthMethod == AuthMethodOIDC)
+	return p != nil && (p.AuthMethod == AuthMethodSession || p.AuthMethod == AuthMethodOIDC || p.AuthMethod == AuthMethodSAML)
 }
 
 // Authorizer decides whether a Principal holds a given permission.

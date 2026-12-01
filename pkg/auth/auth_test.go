@@ -372,7 +372,7 @@ func TestRoleAuthorizer_CatalogManage(t *testing.T) {
 }
 
 func TestIsUserCoversSSOSessions(t *testing.T) {
-	for method, want := range map[string]bool{AuthMethodSession: true, AuthMethodOIDC: true, "apikey": false, "dev": false, "": false} {
+	for method, want := range map[string]bool{AuthMethodSession: true, AuthMethodOIDC: true, AuthMethodSAML: true, "apikey": false, "dev": false, "": false} {
 		if got := (&Principal{AuthMethod: method}).IsUser(); got != want {
 			t.Errorf("IsUser(%q) = %v, want %v", method, got, want)
 		}

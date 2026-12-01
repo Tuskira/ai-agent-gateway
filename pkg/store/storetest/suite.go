@@ -59,6 +59,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 	t.Run("UserSessions", func(t *testing.T) { testUserSessions(t, newStore(t)) })
 	t.Run("AuthAudit", func(t *testing.T) { testAuthAudit(t, newStore(t)) })
 	t.Run("UserIdentities", func(t *testing.T) { testUserIdentities(t, newStore(t)) })
+	t.Run("SSOAssertionUses", func(t *testing.T) { testSSOAssertionUses(t, newStore(t)) })
 	t.Run("PingAndMigrateAreIdempotent", func(t *testing.T) { testPingMigrate(t, newStore(t)) })
 }
 
@@ -2686,6 +2687,16 @@ func testUserSessions(t *testing.T, s store.Store) {
 	}
 	if g, err := sessions.Get(ctx, sso.ID); err != nil || g.AuthMethod != store.SessionAuthOIDC {
 		t.Errorf("Get(oidc session) = %+v, %v; want AuthMethod %q", g, err, store.SessionAuthOIDC)
+	}
+	samlSess := &store.UserSession{
+		ID: unique("sha"), UserID: u2.ID, TenantID: tenant.ID, CSRFToken: unique("csrf"),
+		ExpiresAt: expires, AuthMethod: store.SessionAuthSAML,
+	}
+	if err := sessions.Create(ctx, samlSess); err != nil {
+		t.Fatalf("Create(saml session): %v", err)
+	}
+	if g, err := sessions.Get(ctx, samlSess.ID); err != nil || g.AuthMethod != store.SessionAuthSAML {
+		t.Errorf("Get(saml session) = %+v, %v; want AuthMethod %q", g, err, store.SessionAuthSAML)
 	}
 	if _, err := sessions.Get(ctx, unique("nope")); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("Get(missing) error = %v, want ErrNotFound", err)

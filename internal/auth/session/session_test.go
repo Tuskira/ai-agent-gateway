@@ -194,6 +194,33 @@ func TestAuthenticate_MustChangePasswordFlag(t *testing.T) {
 	}
 }
 
+// A session started by single sign-on reports its protocol as the
+// principal's AuthMethod, is a console user, and is not gated by a pending
+// password change (the IdP vouched for the login).
+func TestAuthenticate_SSOSessionMethods(t *testing.T) {
+	for method, want := range map[string]string{store.SessionAuthOIDC: auth.AuthMethodOIDC, store.SessionAuthSAML: auth.AuthMethodSAML} {
+		t.Run(method, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			_ = f.st.Users().SetPassword(ctx, f.user.TenantID, f.user.ID, "h", true)
+			raw, id, _ := session.NewToken()
+			s := &store.UserSession{ID: id, UserID: f.user.ID, TenantID: "tenant-1", CSRFToken: "csrf-sso",
+				ExpiresAt: f.clock.Add(time.Hour), AuthMethod: method}
+			if err := f.st.UserSessions().Create(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+			_ = f.st.UserSessions().Touch(ctx, id, *f.clock)
+			p, err := f.auth.Authenticate(ctx, f.req(raw))
+			if err != nil {
+				t.Fatalf("Authenticate: %v", err)
+			}
+			if p.AuthMethod != want || !p.IsUser() || p.MustChangePassword {
+				t.Errorf("principal = %+v; want AuthMethod %q, IsUser, no MustChangePassword", p, want)
+			}
+		})
+	}
+}
+
 // A platform-admin user's session principal carries [admin, platform-admin],
 // exactly like a platform-admin API key (auth.RolesForKey); viewer and
 // admin users keep their single role.

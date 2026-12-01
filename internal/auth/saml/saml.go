@@ -130,7 +130,7 @@ type Service struct {
 type Options struct {
 	// HTTPClient fetches IdP metadata. Default: a client dialing through
 	// the egress guard (internal/netguard), with a 10s timeout and capped
-	// redirects.
+	// redirects that never leave https once on it.
 	HTTPClient *http.Client
 	// Now and Clock are overridable for tests. Clock drives the SAML
 	// library's checks (and Now defaults to it when set).
@@ -170,11 +170,7 @@ func New(providers []config.SAMLProvider, masterKey []byte, opts Options) (*Serv
 		opts.ReadFile = os.ReadFile
 	}
 	if opts.HTTPClient == nil {
-		opts.HTTPClient = &http.Client{
-			Transport:     netguard.Transport(),
-			Timeout:       httpTimeout,
-			CheckRedirect: netguard.LimitRedirects,
-		}
+		opts.HTTPClient = metadataClient(netguard.Transport())
 	}
 	s := &Service{providers: map[string]*Provider{}, sealer: sealer, replay: opts.Replay, now: opts.Now}
 	for _, c := range providers {
@@ -186,6 +182,31 @@ func New(providers []config.SAMLProvider, masterKey []byte, opts Options) (*Serv
 		s.order = append(s.order, p)
 	}
 	return s, nil
+}
+
+// metadataClient is the default IdP metadata client over rt: a 10s
+// timeout and checkMetadataRedirect.
+func metadataClient(rt http.RoundTripper) *http.Client {
+	return &http.Client{Transport: rt, Timeout: httpTimeout, CheckRedirect: checkMetadataRedirect}
+}
+
+// checkMetadataRedirect caps the redirect chain (netguard.LimitRedirects)
+// and refuses a downgrade: the metadata holds the IdP's signing
+// certificates, the trust anchor of every login, so a fetch that started
+// on https must stay on https. A plain-http hop is followed only when the
+// fetch started on plain http (config allows that only on a loopback
+// host) and stays on that same host.
+func checkMetadataRedirect(req *http.Request, via []*http.Request) error {
+	if err := netguard.LimitRedirects(req, via); err != nil {
+		return err
+	}
+	if req.URL.Scheme == "https" {
+		return nil
+	}
+	if first := via[0].URL; req.URL.Scheme == "http" && first.Scheme == "http" && req.URL.Hostname() == first.Hostname() {
+		return nil
+	}
+	return fmt.Errorf("refusing redirect from %s to non-https %s://%s", via[0].URL.Scheme, req.URL.Scheme, req.URL.Host)
 }
 
 func newProvider(c config.SAMLProvider, opts Options) (*Provider, error) {

@@ -173,6 +173,52 @@ Every problem below fails startup.
 | `allow_platform_admin` | bool | `false` | Let `platform-admin` users sign in through this provider. |
 | `session_max` | duration | `0` (= `auth.session_max`) | Shorter absolute lifetime for sessions this provider starts; at most `auth.session_max`. |
 
+## auth.saml.providers (SAML single sign-on)
+
+SAML 2.0 single sign-on for console users (SP-initiated, HTTP-POST ACS);
+see [authentication.md](authentication.md#single-sign-on-saml) for the
+flow, the checks and Okta / Entra ID / Keycloak setup. Empty (the default)
+turns SAML off. Like `auth.oidc.providers`, set it in the YAML file or as
+**one JSON array** in `GATEWAY_AUTH_SAML_PROVIDERS` (same keys; it replaces
+the file's list, and an unknown key fails startup). Every problem below
+fails startup, and so does a SAML provider on a store that cannot record
+one-time assertion use (the built-in Postgres store can). The exception is
+metadata fetched from `idp_metadata_url`: it is only fetched and checked
+on the first login, so problems in it (an aggregate without
+`idp_entity_id`, another entity than `idp_entity_id`, no
+`IDPSSODescriptor`, no signing certificate) make that login fail with
+`sso_error=provider` and are logged.
+
+| Key (per provider) | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | Slug used in the provider's URLs (`/api/v1/auth/saml/<name>/start`, `.../acs`, `.../metadata`), identity links and audit rows: lowercase letters, digits, `-`, at most 32. Unique across OIDC and SAML providers. |
+| `display_name` | string | `name` | Button label: "Sign in with &lt;display_name&gt;". At most 64 bytes. |
+| `idp_metadata_url` | string | — | The IdP's metadata URL, fetched on the first login and refreshed hourly (a failed refresh keeps the previous metadata). `https` (a query string is allowed, e.g. Entra ID's `?appid=`); plain `http` only on a loopback host. Reached through the [egress](#egress-outbound-request-policy) guard. Redirects never leave `https` (a plain-`http` hop is followed only from a plain-`http` loopback URL, on the same host). At most 1 MiB. |
+| `idp_metadata_xml` | string | — | The IdP's metadata inline, at most 1 MiB, parsed at startup. |
+| `idp_metadata_file` | string | — | A file holding the IdP's metadata, read and parsed at startup. Exactly one of the three metadata keys. The metadata must describe an IdP with at least one signing certificate. |
+| `idp_entity_id` | string | `""` | Picks the IdP out of an aggregate (`EntitiesDescriptor`, required then) and pins it: metadata naming another entity is refused. At most 1024 bytes. |
+| `sp_entity_id` | string | `<first ACS origin>/api/v1/auth/saml/<name>/metadata` | The gateway's entity ID at the IdP: the audience assertions must name and the AuthnRequest `Issuer`. An absolute URI (URL or URN), at most 1024 bytes. |
+| `acs_url` | string | required | The ACS URL registered at the IdP: `<console origin>/api/v1/auth/saml/<name>/acs`, exactly that path. `https`; plain `http` only on a loopback host. |
+| `acs_urls` | list | `[]` | Further ACS URLs, for a console on several hosts; a login uses the one whose host is the host it started on, else `acs_url`. Same rules. |
+| `name_id_format` | string | `persistent` | NameID format requested and, without `subject_attribute`, accepted: `persistent`, `email` or `unspecified`. A persistent NameID is always accepted; any other format (a NameID with no `Format` counts as unspecified) only when it is the one configured here, and a transient NameID is always refused unless `subject_attribute` is set. `email` and `unspecified` key identity links on a value that is often the user's address, which can change or be reused at the IdP (a recycled address then signs in as the old user): prefer `persistent` or `subject_attribute`. |
+| `subject_attribute` | string | `""` | Attribute holding the stable user id recorded on the identity link instead of the NameID (one value, at most 512 bytes). |
+| `email_attribute` | string | `email` | `Name` of the attribute holding the user's address (exact match, not `FriendlyName`); exactly one value. Use an attribute users cannot edit at the IdP. |
+| `trust_email_attribute` | bool | `false` | The IdP vouches for `email_attribute` (users cannot edit it there), so a first login may link by email to a user with a usable password. When `false`, a first login links by email only to users without a usable password (SSO-only or just in time); a user with a password is refused (`link_required`). SAML's stand-in for OIDC's `email_verified`. |
+| `name_attribute` | string | `""` | Attribute giving a just-in-time user's display name. |
+| `allow_sha1_signatures` | bool | `false` | Accept RSA-SHA1 / SHA-1 XML signatures. |
+| `tenant` | string | required | As for OIDC. |
+| `allowed_email_domains` | list | required | As for OIDC. |
+| `provision` | string | `existing` | As for OIDC. |
+| `jit_role` | string | `viewer` | As for OIDC. |
+| `allow_platform_admin` | bool | `false` | As for OIDC. |
+| `session_max` | duration | `0` (= `auth.session_max`) | As for OIDC. |
+
+Attribute names (`subject_attribute`, `email_attribute`, `name_attribute`)
+are 1-256 characters of letters, digits and `_ : . / # -`, so URI names
+such as `http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress`
+work. Clock skew is fixed (180 seconds, and responses at most 90 seconds
+old) and not configurable.
+
 ## secret_store
 
 | Key | Type | Default | Env var | Meaning |
@@ -352,9 +398,11 @@ derived name of one of these (e.g. `GATEWAY_AUTH_ROLES`) fails startup with
 - `llm_proxy.models` (list of objects)
 - `mcp_catalog.seed` (list of objects)
 
-`auth.oidc.providers` is a list of objects too, but it can also be set as
-one JSON array in `GATEWAY_AUTH_OIDC_PROVIDERS` (see
-[auth.oidc.providers](#authoidcproviders-single-sign-on)).
+`auth.oidc.providers` and `auth.saml.providers` are lists of objects too,
+but each can also be set as one JSON array in `GATEWAY_AUTH_OIDC_PROVIDERS`
+or `GATEWAY_AUTH_SAML_PROVIDERS` (see
+[auth.oidc.providers](#authoidcproviders-single-sign-on) and
+[auth.saml.providers](#authsamlproviders-saml-single-sign-on)).
 
 ## Secrets never live in YAML
 

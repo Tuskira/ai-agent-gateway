@@ -11,6 +11,7 @@ import (
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/api/httpx"
 	oidcauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/oidc"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/password"
+	samlauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/saml"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/session"
 	applog "github.com/Tuskira/tusk-ai-secured-gateway/internal/log"
 	pkgauth "github.com/Tuskira/tusk-ai-secured-gateway/pkg/auth"
@@ -133,7 +134,7 @@ type authConfigView struct {
 	// so a console built for this server can hide the tenant field and
 	// an older server (which lacks it) keeps showing it.
 	TenantOptional bool `json:"tenant_optional"`
-	// SSOProviders lists the configured single sign-on (OIDC) providers,
+	// SSOProviders lists the configured single sign-on (OIDC or SAML) providers,
 	// one "Sign in with ..." button each. Always present; empty when SSO
 	// is off.
 	SSOProviders []ssoProviderView `json:"sso_providers"`
@@ -146,6 +147,9 @@ type ssoProviderView struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"display_name"`
 	StartURL    string `json:"start_url"`
+	// Protocol is "oidc" or "saml" (informational: the console treats
+	// every entry the same way).
+	Protocol string `json:"protocol"`
 }
 
 // defaultTenant resolves the tenant the login form should prefill: the
@@ -188,7 +192,10 @@ func (h Auth) Config(w http.ResponseWriter, r *http.Request) {
 	}
 	sso := []ssoProviderView{}
 	for _, p := range h.OIDC.Providers() {
-		sso = append(sso, ssoProviderView{Name: p.Name, DisplayName: p.DisplayName, StartURL: oidcauth.StartPath(p.Name)})
+		sso = append(sso, ssoProviderView{Name: p.Name, DisplayName: p.DisplayName, StartURL: oidcauth.StartPath(p.Name), Protocol: "oidc"})
+	}
+	for _, p := range h.SAML.Providers() {
+		sso = append(sso, ssoProviderView{Name: p.Name, DisplayName: p.DisplayName, StartURL: samlauth.StartPath(p.Name), Protocol: "saml"})
 	}
 	httpx.WriteJSON(w, http.StatusOK, authConfigView{
 		PasswordLogin:  true,
@@ -403,7 +410,7 @@ func (h Auth) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 // newSession creates a session row for user, started by method
-// (store.SessionAuthPassword or store.SessionAuthOIDC) and living at most
+// (store.SessionAuthPassword, SessionAuthOIDC or SessionAuthSAML) and living at most
 // lifetime, and returns it with the raw cookie token.
 func (d Deps) newSession(r *http.Request, user *store.User, method string, lifetime time.Duration) (*store.UserSession, string, error) {
 	raw, id, err := session.NewToken()

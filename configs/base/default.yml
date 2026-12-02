@@ -232,6 +232,31 @@ auth:
   oidc:
     providers: []
 
+  # saml: SAML 2.0 single sign-on for console users (SP-initiated, the IdP
+  # answers with an HTTP-POST to the ACS). No providers (the default) = off.
+  # Also settable as one JSON array in GATEWAY_AUTH_SAML_PROVIDERS. Names
+  # must differ from the OIDC providers'. Needs the postgres store
+  # (one-time assertion use across replicas). Every key:
+  # docs/configuration.md; flow, checks and Okta / Entra ID setup:
+  # docs/authentication.md.
+  #
+  #   saml:
+  #     providers:
+  #       - name: okta                      # used in /api/v1/auth/saml/<name>/...
+  #         display_name: Okta
+  #         idp_metadata_url: https://acme.okta.com/app/exk1abcd/sso/saml/metadata
+  #         # or idp_metadata_xml / idp_metadata_file
+  #         acs_url: https://console.example.com/api/v1/auth/saml/okta/acs
+  #         # sp_entity_id: defaults to .../api/v1/auth/saml/okta/metadata
+  #         email_attribute: email          # attribute Name holding the address
+  #         # trust_email_attribute: false  # true: users cannot edit it at the IdP,
+  #         #                               # so it may link to password users
+  #         tenant: default
+  #         allowed_email_domains: [example.com]
+  #         # provision: existing           # or jit (creates users, jit_role viewer)
+  saml:
+    providers: []
+
   # roles: custom role -> permission-pattern grants, merged over the
   # built-in roles (admin: "*"; platform-admin: "platform.*"; agent:
   # "mcp.*", "llm.*", "*.read"; viewer: "*.read"; interceptor: "ingest.write")

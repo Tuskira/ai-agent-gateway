@@ -15,8 +15,6 @@ package oidc
 
 import (
 	"context"
-	"crypto/hkdf"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,47 +28,34 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/sso"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/config"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/netguard"
 )
 
-// Failure codes. A failed login is redirected to the console login page
-// with ?sso_error=<code> -- one of these fixed values, never free text --
-// and audited with the same code.
+// Failure codes (the shared internal/auth/sso values). A failed login is
+// redirected to the console login page with ?sso_error=<code> -- one of
+// these fixed values, never free text -- and audited with the same code.
 const (
-	CodeState      = "state"      // missing, expired, tampered or mismatched login state
-	CodeToken      = "token"      // code exchange failed, or the ID token failed a check
-	CodeDomain     = "domain"     // no email, a malformed one, or a domain not allowed
-	CodeUnverified = "unverified" // email_verified is not true (and is required)
-	CodeIdP        = "idp"        // the token does not show the required upstream IdP
-	CodeNoUser     = "no_user"    // no matching console user (provision: existing)
-	CodeDisabled   = "disabled"   // the user is disabled
-	CodeLinked     = "linked"     // the user is already linked to another identity
-	// CodeLinkRequired: require_verified_email is off and the matching user
-	// has a usable password, so the unverified email may not link to it.
-	CodeLinkRequired = "link_required"
-	CodeRole         = "role"     // a platform-admin, and the provider does not allow it
-	CodeProvider     = "provider" // unknown provider, IdP unreachable or returned an error, misconfiguration
+	CodeState        = sso.CodeState
+	CodeToken        = sso.CodeToken
+	CodeDomain       = sso.CodeDomain
+	CodeUnverified   = sso.CodeUnverified
+	CodeIdP          = sso.CodeIdP
+	CodeNoUser       = sso.CodeNoUser
+	CodeDisabled     = sso.CodeDisabled
+	CodeLinked       = sso.CodeLinked
+	CodeLinkRequired = sso.CodeLinkRequired
+	CodeRole         = sso.CodeRole
+	CodeProvider     = sso.CodeProvider
 )
 
-// Error is a failed login: Code is what the user and the audit trail see,
-// Err (never shown to the user) is for the server log.
-type Error struct {
-	Code string
-	Err  error
-}
-
-func (e *Error) Error() string {
-	if e.Err == nil {
-		return "oidc: " + e.Code
-	}
-	return "oidc: " + e.Code + ": " + e.Err.Error()
-}
-
-func (e *Error) Unwrap() error { return e.Err }
+// Error is a failed login (sso.Error): Code is what the user and the audit
+// trail see, Err (never shown to the user) is for the server log.
+type Error = sso.Error
 
 func fail(code string, format string, args ...any) *Error {
-	return &Error{Code: code, Err: fmt.Errorf(format, args...)}
+	return sso.Fail(code, format, args...)
 }
 
 const (
@@ -130,11 +115,26 @@ func (p *Provider) Config() config.OIDCProvider { return p.cfg }
 // SessionMax is the provider's session lifetime cap (0 = the global one).
 func (p *Provider) SessionMax() time.Duration { return p.cfg.SessionMax }
 
+// Policy is the user-mapping policy the API handler applies to this
+// provider's logins.
+func (p *Provider) Policy() sso.Policy {
+	return sso.Policy{
+		Protocol:              sso.ProtocolOIDC,
+		Provider:              p.Name,
+		TenantRef:             p.TenantRef,
+		Provision:             p.cfg.Provision,
+		JITRole:               p.cfg.JITRole,
+		AllowPlatformAdmin:    p.cfg.AllowPlatformAdmin,
+		VerifiedEmailRequired: p.cfg.VerifiedEmailRequired(),
+		SessionMax:            p.cfg.SessionMax,
+	}
+}
+
 // Service holds every configured provider and the login-state sealing key.
 type Service struct {
 	providers map[string]*Provider
 	order     []*Provider
-	sealKey   []byte
+	sealer    *sso.Sealer
 	now       func() time.Time
 }
 
@@ -166,9 +166,9 @@ func New(providers []config.OIDCProvider, masterKey []byte, opts Options) (*Serv
 	if len(masterKey) < 32 {
 		return nil, errors.New("oidc: master key must be at least 32 bytes")
 	}
-	key, err := hkdf.Key(sha256.New, masterKey, nil, sealInfo, 32)
+	sealer, err := sso.NewSealer(masterKey, sealInfo)
 	if err != nil {
-		return nil, fmt.Errorf("oidc: derive login-state key: %w", err)
+		return nil, fmt.Errorf("oidc: %w", err)
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -187,7 +187,7 @@ func New(providers []config.OIDCProvider, masterKey []byte, opts Options) (*Serv
 		}
 	}
 
-	s := &Service{providers: map[string]*Provider{}, sealKey: key, now: opts.Now}
+	s := &Service{providers: map[string]*Provider{}, sealer: sealer, now: opts.Now}
 	for _, c := range providers {
 		p, err := newProvider(c, opts)
 		if err != nil {

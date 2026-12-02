@@ -187,11 +187,15 @@ func (a *Authenticator) Authenticate(ctx context.Context, r *http.Request) (*aut
 		CSRFToken:          sess.CSRFToken,
 		MustChangePassword: user.MustChangePassword,
 	}
-	if sess.AuthMethod == store.SessionAuthOIDC {
-		// The identity provider vouched for this login, so a pending
-		// password change (an admin-made account's temporary password)
-		// does not gate an SSO session; it still applies to password login.
+	// The identity provider vouched for an SSO login, so a pending password
+	// change (an admin-made account's temporary password) does not gate an
+	// SSO session; it still applies to password login.
+	switch sess.AuthMethod {
+	case store.SessionAuthOIDC:
 		p.AuthMethod = auth.AuthMethodOIDC
+		p.MustChangePassword = false
+	case store.SessionAuthSAML:
+		p.AuthMethod = auth.AuthMethodSAML
 		p.MustChangePassword = false
 	}
 	if strings.Contains(user.Username, "@") {

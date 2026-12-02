@@ -133,6 +133,14 @@ var platformLockedMigration string
 //go:embed migrations/000017_invalidate_notify.up.sql
 var invalidateNotifyMigration string
 
+// samlSSOMigration (000018) lets a session be started by a SAML login
+// (user_sessions.auth_method 'saml') and adds sso_assertion_uses, the
+// one-time-use record of SAML assertions shared by every replica. Its
+// sibling 000018_saml_sso.down.sql is for a hand rollback only.
+//
+//go:embed migrations/000018_saml_sso.up.sql
+var samlSSOMigration string
+
 // migrations are applied in version order; each is recorded in
 // schema_migrations once applied. Append new migrations here (with the next
 // version) — never edit one that has already shipped.
@@ -157,6 +165,7 @@ var migrations = []struct {
 	{15, connectorToolPrefixMigration},
 	{16, platformLockedMigration},
 	{17, invalidateNotifyMigration},
+	{18, samlSSOMigration},
 }
 
 // migrationLockKey is an arbitrary constant used as a Postgres advisory

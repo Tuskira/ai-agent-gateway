@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **SAML 2.0 single sign-on for console users (SP-initiated, HTTP-POST).**
+  Configure SAML identity providers (Okta, Entra ID, Keycloak, ...) under
+  `auth.saml.providers` (or `GATEWAY_AUTH_SAML_PROVIDERS` as one JSON
+  array): IdP metadata by URL, inline XML or file, the ACS URL(s), the
+  email attribute, and the same tenant, `allowed_email_domains`,
+  `provision`/`jit_role`, `allow_platform_admin` and `session_max` policy
+  as OIDC. Each provider gets a "Sign in with ..." button on the console
+  login page and three public routes: `GET
+  /api/v1/auth/saml/{provider}/start` (HTTP-Redirect AuthnRequest), `POST
+  .../acs` and `GET .../metadata` (SP metadata). The response must be signed
+  (response or assertion) by a certificate from the IdP metadata and is
+  checked for signature wrapping, audience, `InResponseTo` bound to the
+  login started in this browser, `Destination`/`Recipient`, time bounds
+  (fixed 180 s skew) and one-time use across replicas. A verified login
+  takes the OIDC path (user matching, provisioning, link rules, audit
+  `saml:<provider>`, session and CSRF). SAML has no `email_verified`, so
+  a first login links by email only to users without a usable password
+  (others get `link_required`) unless the provider sets
+  `trust_email_attribute: true`. Without `subject_attribute`, a NameID is
+  accepted only in the persistent format or the configured
+  `name_id_format`. A metadata URL's redirects never leave https. Not
+  supported: IdP-initiated login, encrypted assertions, single logout.
+  See docs/authentication.md.
+- `GET /api/v1/auth/config` `sso_providers` entries carry `protocol`
+  (`oidc` or `saml`).
+- `store.SSOAssertionStore`, an optional store capability for one-time
+  SAML assertion use; the gateway refuses to start with SAML providers on
+  a store without it. Postgres implements it.
+
+### Changed
+
+- Sessions have a new `auth_method` value, `saml` (`GET /auth/me`,
+  `pkg/auth.AuthMethodSAML`, accepted by `Principal.IsUser`).
+- Postgres migration `000018` widens the `user_sessions.auth_method`
+  check to `saml` and adds the tenant-scoped `sso_assertion_uses` table.
+- The OIDC "sso login refused" log line gains a `protocol` field, and its
+  `error` is capped at 512 bytes; the "sso start failed" line's error text
+  starts with `sso:` instead of `oidc:`. Audit details are unchanged.
+
+### Security
+
+- Build with Go 1.27.4 (`go.mod`, `detection/go.mod`) for the Go standard-library
+  security fixes in 1.27.2 to 1.27.4.
+
 ## [0.14.0] - 2026-11-25
 
 ### Added

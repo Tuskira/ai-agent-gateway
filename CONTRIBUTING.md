@@ -36,7 +36,10 @@ enforced) and users through Keycloak's admin API, deletes the realm
 afterwards, and drives the login like a browser: start, Keycloak's HTML
 login form, callback, `/auth/me`, a CSRF-protected write, logout, and the
 refusals (forged state, disallowed domain, unknown, disabled and
-platform-admin users).
+platform-admin users). `TestSAMLKeycloakEndToEnd` uses the same Keycloak
+for SAML: it creates SAML clients, runs two gateway replicas over one
+database, logs in on the first and replays the same signed response to the
+second, which must refuse it (one-time assertion use across replicas).
 
 ```sh
 docker run -d --rm --name gw-e2e-pg -p 127.0.0.1:25440:5432 \
@@ -49,7 +52,7 @@ GATEWAY_TEST_DATABASE_URL='postgres://gateway:gateway@127.0.0.1:25440/gateway?ss
 GATEWAY_MASTER_KEY=$(go run ./cmd/gateway secrets genkey) \
 GATEWAY_TEST_KEYCLOAK_URL=http://localhost:18180 \
 GATEWAY_TEST_KEYCLOAK_ADMIN=admin GATEWAY_TEST_KEYCLOAK_ADMIN_PASSWORD=admin \
-  go test -tags e2e ./test/e2e/ -run TestOIDCKeycloak -v
+  go test -tags e2e ./test/e2e/ -run 'TestOIDCKeycloak|TestSAMLKeycloak' -v
 
 docker rm -f gw-e2e-pg gw-e2e-keycloak
 ```

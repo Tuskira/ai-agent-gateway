@@ -221,8 +221,8 @@ type UserSession struct {
 	IP        string
 
 	// AuthMethod is how the session was started: SessionAuthPassword
-	// (POST /auth/login) or SessionAuthOIDC (single sign-on). "" is read
-	// as SessionAuthPassword.
+	// (POST /auth/login), SessionAuthOIDC or SessionAuthSAML (single
+	// sign-on). "" is read as SessionAuthPassword.
 	AuthMethod string
 }
 
@@ -230,6 +230,7 @@ type UserSession struct {
 const (
 	SessionAuthPassword = "password"
 	SessionAuthOIDC     = "oidc"
+	SessionAuthSAML     = "saml"
 )
 
 // UserIdentity links one identity at an OIDC issuer to one console user:
@@ -840,6 +841,20 @@ type InvalidationNotifier interface {
 	// flushes its caches there, since events published while no subscription
 	// was active are lost.
 	ListenInvalidations(ctx context.Context, onReady func(), onEvent func(Invalidation)) error
+}
+
+// SSOAssertionStore is an OPTIONAL capability of a Store (discovered with a
+// type assertion, like RevocationNotifier) backing the one-time use of SAML
+// assertions (internal/auth/saml). It must be atomic across every gateway
+// process sharing the backend: an assertion one replica accepted must be
+// refused by all of them. The gateway refuses to start with SAML providers
+// configured on a store that lacks it; there is no in-process fallback.
+type SSOAssertionStore interface {
+	// ConsumeSSOAssertion records (tenantID, provider, assertionKey) as
+	// used until expiresAt. It returns true when this call recorded it,
+	// and false when an unexpired record (expires_at > now) already
+	// exists. Records that expired at now may be dropped or reused.
+	ConsumeSSOAssertion(ctx context.Context, tenantID, provider, assertionKey string, expiresAt, now time.Time) (bool, error)
 }
 
 // CredentialStore manages Credential rows. List never populates

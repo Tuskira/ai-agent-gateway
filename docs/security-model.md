@@ -9,9 +9,11 @@ API-key authenticator (`internal/auth/apikey`, every plane) and the console
 session authenticator (`internal/auth/session`, the `gw_session` cookie,
 control plane only). A console session is started by a password login or
 by single sign-on through an OIDC identity provider (`internal/auth/oidc`,
-see [authentication.md](authentication.md#single-sign-on-oidc)); both are
-the same session with the same CSRF and role handling, and `auth_method`
-says which (`session` or `oidc`). A dev-mode gap-filler exists for local
+see [authentication.md](authentication.md#single-sign-on-oidc)) or a SAML
+2.0 identity provider (`internal/auth/saml`, see
+[authentication.md](authentication.md#single-sign-on-saml)); all are the
+same session with the same CSRF and role handling, and `auth_method` says
+which (`session`, `oidc` or `saml`). A dev-mode gap-filler exists for local
 use only (see below).
 
 **API keys.** A key is `gk_` followed by the base62 encoding of 32
@@ -738,10 +740,11 @@ can still refill a cache after its eviction; the TTL bounds that. Connector
 and model-registry changes are not announced this way.
 
 - **Single sign-on covers console users only.** Programs authenticate with
-  API keys; console users with username/password or through an OIDC
-  identity provider ([authentication.md](authentication.md#single-sign-on-oidc)),
-  both ending in the same session cookie. The MCP and LLM planes never
-  accept an ID token. SSO maps an identity to a user that exists in one
+  API keys; console users with username/password or through an OIDC or
+  SAML identity provider ([authentication.md](authentication.md#single-sign-on-oidc),
+  [SAML](authentication.md#single-sign-on-saml)), all ending in the same
+  session cookie. The MCP and LLM planes never accept an ID token or a SAML
+  assertion. SSO maps an identity to a user that exists in one
   fixed tenant per provider (or creates one with `provision: jit`); roles
   always come from the gateway user, never from IdP claims, and
   `platform-admin` users are refused unless `allow_platform_admin` is set.
@@ -752,6 +755,40 @@ and model-registry changes are not announced this way.
   be user-writable at the IdP (use `email_claim` otherwise). Refused
   callbacks that a third-party page could forge (bad state, unknown
   provider) are not charged to the per-IP lockout.
+- **SAML single sign-on trusts the IdP's signature and the attribute it
+  releases.** A SAML login is accepted only when the response or assertion
+  is signed by a certificate from the IdP metadata (read from what the
+  signature covers, so signature wrapping cannot swap the assertion),
+  names the gateway as audience, answers the AuthnRequest this browser
+  started (`InResponseTo` and `RelayState` sealed in the login-state
+  cookie), is addressed to the ACS URL the login started with
+  (`Destination`, `Recipient`), and is within its time bounds (fixed
+  180-second skew). The ACS reads only the HTTP-POST form, so it never
+  makes an outbound call on the caller's behalf (no artifact resolution).
+  SAML has no `email_verified`, so by default the address in
+  `email_attribute` is not proven: a first login links by email only to
+  users with no usable password (SSO-only), never to a password account
+  (`link_required`). `trust_email_attribute: true` treats it as verified;
+  set it only when users cannot edit that attribute at the IdP. Without
+  `subject_attribute`, the NameID that keys the identity link must be
+  persistent or the configured `name_id_format`, so a recycled email
+  NameID does not inherit the old link. IdP metadata fetched by URL never
+  follows a redirect off https. Assertions are single use:
+
+  | Replay attempt | Result |
+  |---|---|
+  | The same response posted twice to one replica | Second refused (`token`) |
+  | The same response, with the captured state cookie, posted to another replica | Refused (`token`): the use is recorded in Postgres (`sso_assertion_uses`), shared by every replica |
+  | A response for another browser's login posted with this browser's cookie | Refused (`token`): `InResponseTo` does not match |
+  | An unsolicited (IdP-initiated) response | Refused (`token`) |
+
+  A store without one-time-use support makes the gateway refuse to start
+  with SAML configured. The login-state cookie is `SameSite=None` because
+  the IdP's response is a cross-site POST; a forged cross-site POST still
+  needs the 256-bit `RelayState` and the request ID sealed in the cookie,
+  and the IdP's signature, and the ACS clears the cookie only after
+  matching the `RelayState`, so such a POST cannot cancel a login in
+  flight.
 - **A key is only confined to a profile if you bind it.** Without a
   binding, profile enforcement is driven by the caller-supplied
   `X-Agent-Profile-Name` header, checked against the tenant's profiles —

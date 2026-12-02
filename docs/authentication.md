@@ -5,7 +5,7 @@ The gateway has two kinds of caller and two ways in.
 | | Who | How they prove it | Used for |
 |---|---|---|---|
 | **API key** | A program: an agent, CI, the interceptor | `Authorization: Bearer gk_...` or `X-Gateway-Key: gk_...` | Every plane: MCP, LLM, and the control-plane REST API |
-| **Console user** | A person | Username and password, or single sign-on through an OIDC identity provider, exchanged for a session cookie | The admin console, and the control-plane REST API from a browser |
+| **Console user** | A person | Username and password, or single sign-on through an OIDC or SAML 2.0 identity provider, exchanged for a session cookie | The admin console, and the control-plane REST API from a browser |
 
 The two are separate on purpose. A user never calls the MCP or LLM planes
 (those accept API keys only), and an API key never needs a password.
@@ -276,8 +276,8 @@ break-glass CLI recovers that case.
 Every authentication action appends a row to `auth_audit`: `login_ok`,
 `login_fail` (with the internal reason: `bad_password`, `unknown_user`,
 `unknown_tenant`, `user_disabled`, `user_locked`, `password_too_long`,
-`bad_stored_hash`, `no_password`, or `oidc:<provider>:<code>` for single
-sign-on), `logout`,
+`bad_stored_hash`, `no_password`, or `oidc:<provider>:<code>` /
+`saml:<provider>:<code>` for single sign-on), `logout`,
 `password_change`, `password_reset`, `user_create`, `user_update`,
 `user_disable`, `user_delete`, `session_revoke`. Each row records the actor
 (`user`, `api_key`, `cli` or `anonymous`), the target user, the client IP and
@@ -623,6 +623,283 @@ provider's tenant. A just-in-time user is audited as `user_create` with
 detail `role=<role> oidc:<provider>`. The identity provider's own error
 text goes to the server log only.
 
+## Single sign-on (SAML)
+
+Console users can also sign in through a SAML 2.0 identity provider (Okta,
+Entra ID, Keycloak, AD FS, ...). The gateway is a SAML **service provider
+(SP)** for SP-initiated logins, built on
+[crewjam/saml](https://github.com/crewjam/saml). Each SAML provider adds a
+**Sign in with &lt;display name&gt;** button to the login page next to the
+OIDC ones; the console does not tell them apart.
+
+Once the response is verified, a SAML login takes exactly the OIDC path:
+the same user matching, just-in-time provisioning, link rules, failure
+codes, audit, session and CSRF. `GET /auth/me` reports
+`auth_method: "saml"` for it. SAML is off until a provider is configured
+under `auth.saml.providers`.
+
+Not supported in this version: IdP-initiated login (a response must answer
+a login started in this browser), encrypted assertions (the gateway has no
+SP key, so an `EncryptedAssertion` is refused), single logout, signed
+AuthnRequests, and the HTTP-Artifact and SimpleSign bindings.
+
+### The flow
+
+1. The login page links to
+   `GET /api/v1/auth/saml/{provider}/start?return_to=<console path>`. The
+   gateway picks the ACS URL for the host the login started on, builds an
+   unsigned `AuthnRequest` (a fresh ID, the SP entity ID as `Issuer`, that
+   ACS URL with the HTTP-POST binding, and a `NameIDPolicy` of the
+   configured format), and redirects to the IdP's **HTTP-Redirect**
+   single sign-on endpoint with a random 43-character `RelayState`. The
+   request ID, the `RelayState`, the ACS URL and `return_to` are sealed
+   into the login-state cookie.
+2. The user signs in at the IdP, which answers with an auto-submitting form
+   that **POSTs** `SAMLResponse` and `RelayState` to
+   `POST /api/v1/auth/saml/{provider}/acs`.
+3. The gateway checks the cookie and the `RelayState`, verifies the
+   response (below), maps the identity to a user and answers the same small
+   completion page as OIDC.
+
+The HTTP-POST binding for the AuthnRequest is not used: it needs an
+auto-submitting page with an inline script, which the console's
+Content-Security-Policy blocks. An IdP whose metadata has no HTTP-Redirect
+`SingleSignOnService` fails with `provider`.
+
+Failures redirect to `/login?sso_error=<code>` with the same codes as OIDC:
+
+| `sso_error` | SAML meaning |
+|---|---|
+| `state` | No login-state cookie, or it expired (10 minutes), was tampered with, belongs to another provider, or the posted `RelayState` does not match; also a body that is not an urlencoded form or is over 256 KiB |
+| `token` | The response failed a check (below), including a replayed assertion, a form carrying `SAMLart`, `SigAlg` or `Signature` (other bindings), a missing or transient NameID, a NameID whose format is neither persistent nor `name_id_format`, or a bad `subject_attribute` |
+| `domain` | The email attribute is missing, has several values, is malformed, or its domain is not in `allowed_email_domains` |
+| `no_user`, `disabled`, `linked`, `role` | As for OIDC |
+| `link_required` | `trust_email_attribute` is off and the matching user has a usable password, so the email may not link to it (see [Mapping a SAML identity to a user](#mapping-a-saml-identity-to-a-user)) |
+| `provider` | Unknown provider, unknown tenant, IdP metadata unavailable, no HTTP-Redirect SSO endpoint, the IdP answered a non-Success status (the user cancelled, or the IdP refused them), or the one-time-use store is down |
+
+`unverified` and `idp` never occur for SAML.
+
+### What is checked
+
+The ACS reads only the posted form (never the query string), decodes
+`SAMLResponse` (base64; line breaks are ignored) and hands it to the
+library's `ParseXMLResponse`. The library's `ParseResponse` is never used:
+it would also resolve an HTTP-Artifact by calling the IdP, and accept
+SimpleSign.
+
+- **Signature.** The `Response`, or each `Assertion` in it, must carry an
+  XML signature that verifies against a signing certificate from the IdP
+  metadata (a certificate in the signature's `KeyInfo` is trusted only if
+  it is one of those). Either a signed Response or a signed Assertion is
+  enough. RSA-SHA1 / SHA-1 digests are refused unless
+  `allow_sha1_signatures: true`.
+- **Signature wrapping.** The Response and its assertions are read from the
+  element the signature covers, never from elsewhere in the document; an
+  unsigned Response must contain exactly one Assertion, which must be
+  signed. The identity is read from the verified `Assertion` object only.
+- **Audience.** An `AudienceRestriction` naming the SP entity ID.
+- **Bound to this browser.** The Response `InResponseTo` and the bearer
+  `SubjectConfirmationData` `InResponseTo` must equal the AuthnRequest ID
+  sealed in this browser's cookie (an unsolicited response has none, and is
+  refused); the `RelayState` must equal the one in the cookie.
+- **Destination and Recipient.** The Response `Destination` (required when
+  the Response is signed) and the bearer `Recipient` must equal the ACS
+  URL the login started with.
+- **Time.** `Conditions` `NotBefore` / `NotOnOrAfter` and the bearer
+  `NotOnOrAfter`, with a fixed clock skew of **180 seconds**; the Response
+  and Assertion `IssueInstant` must be at most **90 seconds** old and not
+  more than 180 seconds in the future. The skew is the library's and is not
+  configurable.
+- **Issuer and status.** The Response `Issuer` (when present) and the
+  Assertion `Issuer` must be the IdP's entity ID; the status must be
+  Success. At least one `AuthnStatement` is required; an unknown condition
+  makes the assertion invalid.
+- **One-time use, across replicas.** After every other check passes, the
+  assertion is recorded in Postgres (`sso_assertion_uses`, keyed by tenant,
+  provider and a hash of the IdP entity ID and assertion ID, kept 5 minutes
+  past the moment the assertion would be refused anyway, so clock skew
+  between replicas cannot reopen it). A second use is refused (`token`) by any
+  replica, even with the original login-state cookie. The gateway refuses
+  to start with SAML providers on a store that cannot do this; there is no
+  in-memory fallback.
+- **Subject.** The persistent NameID (or `subject_attribute`, below) is
+  the identity's subject; a transient NameID is refused because it changes
+  on every login and would look like a different account each time. The
+  library does not enforce the requested NameID format, so the gateway
+  does: without `subject_attribute`, a NameID is accepted only when its
+  `Format` is persistent or exactly `name_id_format` (no `Format` counts
+  as unspecified). An `emailAddress` or unspecified NameID is often the
+  user's address, which can change or be handed to someone else at the
+  IdP; keyed on it, a recycled address would sign in as the old link's
+  user, so it is refused unless `name_id_format` explicitly asks for it.
+- **Email.** The attribute whose `Name` is `email_attribute` (exact match,
+  not `FriendlyName`) must hold exactly one value, which passes the same
+  rule as OIDC: lowercased, one `@`, domain exactly in
+  `allowed_email_domains`.
+
+If a response fails its signature check, the metadata came from a URL and
+is more than 5 minutes old, the gateway refetches the metadata once and
+checks again, so an IdP signing-key rotation does not break logins. This
+is safe for one-time use: the replay record is written only after every
+check passed.
+
+### Mapping a SAML identity to a user
+
+Identity links use the same `user_identities` table, keyed by (tenant,
+provider name, IdP entity ID, subject); the rules are those of
+[Mapping to a user](#mapping-to-a-user), including JIT users,
+`allow_platform_admin` and the discarded temporary password.
+
+SAML has no `email_verified`, and many IdPs let users edit the attribute
+released as `email_attribute` (Keycloak's account console, self-service
+profile edits in Okta or Entra ID, guest accounts). So by default the
+address is treated like an **unverified** OIDC email: a first login links
+by email only to a user with no usable password (created `sso_only`, or
+just in time); a user with a password, such as an admin, is refused
+(`link_required`) and keeps password login. To let SAML logins link
+users, either create them SSO-only (see **SSO-only users** above), or
+set `trust_email_attribute: true` on the provider: the address is then
+**vouched for by the IdP**, as with an OIDC provider whose tokens carry
+`email_verified: true`. Logins already linked are matched by subject and
+are not affected.
+
+> **Warning: set `trust_email_attribute` only when `email_attribute` is an
+> attribute users cannot edit at the IdP** (the directory's mail attribute,
+> not a self-service profile field). With it set, whoever controls the
+> released address can sign in as the console user with that username,
+> even one with a password.
+
+Set `subject_attribute` when the IdP only issues transient NameIDs: the
+named attribute (one value, at most 512 bytes) is then the stable subject.
+
+### SAML cookies
+
+| Cookie | Set by | Attributes |
+|---|---|---|
+| `__Host-gw_saml` (https ACS) or `gw_saml` (plain-http loopback ACS) | `start` | `HttpOnly`, `Path=/`, 10 minutes. `__Host-gw_saml` is `Secure; SameSite=None`; `gw_saml` has no `SameSite`. Cleared by the ACS once it has opened the cookie and matched the posted `RelayState` (on success, or a later refusal); a `state` refusal leaves it, so a forged cross-site POST cannot cancel a login in flight. |
+| `gw_session` | `acs` | As for password login and OIDC. |
+
+The login-state cookie is sealed like the OIDC one, under its own derived
+key. It is `SameSite=None`, not `Lax`, because the IdP delivers the
+response as a **cross-site POST**, and a browser sends a `Lax` cookie
+cross-site only on a top-level `GET`. That does not open login CSRF: a
+forged cross-site POST that carries the victim's cookie still needs the
+256-bit `RelayState` sealed in it, an assertion whose `InResponseTo` is the
+request ID sealed in it, and the IdP's signature.
+
+On a plain-http loopback ACS (local development) the cookie cannot be
+`Secure`, so it has no `SameSite` attribute (`None` without `Secure` is
+rejected). Firefox and Safari send it on the IdP's POST; Chrome treats it
+as `Lax` but still sends it on a cross-site POST within **two minutes** of
+setting it, so a local login in Chrome must finish within two minutes.
+
+### SP metadata
+
+`GET /api/v1/auth/saml/{provider}/metadata` serves the gateway's SP
+metadata (`application/samlmetadata+xml`): the SP entity ID, every
+configured ACS URL with the HTTP-POST binding, the requested NameID format
+and `WantAssertionsSigned="true"`. It has no key (requests are unsigned and
+assertions cannot be encrypted to the gateway) and no single logout
+service. Most IdPs can import it instead of typing the values.
+
+### Configuring a SAML provider
+
+Providers live under `auth.saml.providers` (all keys in
+[configuration.md](configuration.md#authsamlproviders-saml-single-sign-on)),
+from the YAML file or one JSON array in `GATEWAY_AUTH_SAML_PROVIDERS`.
+Names must be unique across OIDC and SAML providers.
+
+| What the IdP asks for | Value |
+|---|---|
+| Entity ID / Audience / Identifier | the SP entity ID: `sp_entity_id`, by default `<console origin>/api/v1/auth/saml/<name>/metadata` (the metadata URL) |
+| ACS URL / Single sign-on URL / Reply URL | `<console origin>/api/v1/auth/saml/<name>/acs`, exactly as `acs_url` says |
+| Binding | HTTP-POST |
+| NameID format | persistent (or set `name_id_format`) |
+| Signing | sign the response, the assertion, or both, with RSA-SHA256 |
+| Attributes | the user's email as the attribute `email_attribute` names |
+
+Give the gateway the IdP's metadata with `idp_metadata_url` (fetched on
+the first login, refreshed hourly, through the
+[egress guard](configuration.md#egress-outbound-request-policy)),
+`idp_metadata_xml` or `idp_metadata_file`. For a federation aggregate
+(`EntitiesDescriptor`), `idp_entity_id` picks the IdP.
+
+**Okta** (Applications > Create App Integration > SAML 2.0):
+
+- *Single sign-on URL*: the ACS URL; *Use this for Recipient URL and
+  Destination URL* checked.
+- *Audience URI (SP Entity ID)*: the SP entity ID.
+- *Name ID format*: Persistent.
+- *Attribute Statements*: Name `email`, Name format Basic, Value
+  `user.email`.
+- The metadata URL is on the app's **Sign On** tab
+  (`https://<org>.okta.com/app/<app id>/sso/saml/metadata`).
+
+```yaml
+auth:
+  saml:
+    providers:
+      - name: okta
+        display_name: Okta
+        idp_metadata_url: https://acme.okta.com/app/exk1abcd/sso/saml/metadata
+        acs_url: https://console.example.com/api/v1/auth/saml/okta/acs
+        email_attribute: email
+        tenant: default
+        allowed_email_domains: [example.com]
+```
+
+**Microsoft Entra ID** (Enterprise applications > New application > Create
+your own application > Set up single sign-on > SAML):
+
+- *Identifier (Entity ID)*: the SP entity ID. *Reply URL (Assertion
+  Consumer Service URL)*: the ACS URL. Leave *Sign on URL* and *Relay
+  State* empty.
+- *Attributes & Claims*: keep the `emailaddress` claim
+  (`user.mail`); set the *Unique User Identifier* to `user.objectid` with
+  name identifier format *Persistent*.
+- *SAML Certificates*: signing option *Sign SAML response and assertion*,
+  algorithm SHA-256. Use the **App Federation Metadata Url** (it ends in
+  `?appid=<application id>` and carries this application's certificate).
+- Assign the users or groups who may sign in.
+
+```yaml
+auth:
+  saml:
+    providers:
+      - name: entra
+        display_name: Microsoft
+        idp_metadata_url: https://login.microsoftonline.com/<tenant id>/federationmetadata/2007-06/federationmetadata.xml?appid=<application id>
+        acs_url: https://console.example.com/api/v1/auth/saml/entra/acs
+        email_attribute: http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress
+        tenant: default
+        allowed_email_domains: [example.com]
+```
+
+**Keycloak**: create a client with protocol *saml*, *Client ID* = the SP
+entity ID, *Valid redirect URIs* and *Assertion Consumer Service POST
+Binding URL* = the ACS URL, *Name ID format* persistent with *Force name ID
+format* on, *Sign documents* and *Sign assertions* on, *Client signature
+required* off (Keys tab), and a *User Property* mapper releasing `email` as
+the SAML attribute `email`. The metadata URL is
+`https://<keycloak>/realms/<realm>/protocol/saml/descriptor`.
+
+**Behind a proxy**: as for OIDC, the ACS URL is on the proxy's host and
+the login must start on that host; list extra hosts in `acs_urls` (a login
+uses the one whose host it started on). The proxy must pass the POST body,
+`Set-Cookie` (including `SameSite=None`) and `X-Forwarded-Host` unchanged.
+
+### SAML throttling and audit
+
+The three routes are public and behind the same per-IP lockout. As for
+OIDC, `state` and `provider` refusals (anything a third-party page could
+make a visitor's browser post, plus IdP-side and store failures) are
+audited but not charged to the IP; `token`, `domain`, `no_user`,
+`disabled`, `linked`, `link_required` and `role` count. Audit details are `saml:<provider>`
+(`login_ok`), `saml:<provider>:<code>` (`login_fail`) and
+`role=<role> saml:<provider>` (`user_create`). The server log records the
+library's reason, at most 512 bytes; it never logs the `SAMLResponse`, the
+assertion or cookie values.
+
 ## Reference
 
 Routes (full table in [api.md](api.md#route-table)):
@@ -632,6 +909,7 @@ Routes (full table in [api.md](api.md#route-table)):
 | `GET /auth/config` | public |
 | `POST /auth/login` | public, rate limited |
 | `GET /auth/oidc/{provider}/start`, `GET /auth/oidc/{provider}/callback` | public, rate limited (see [Single sign-on](#single-sign-on-oidc)) |
+| `GET /auth/saml/{provider}/start`, `POST /auth/saml/{provider}/acs`, `GET /auth/saml/{provider}/metadata` | public, rate limited (see [Single sign-on (SAML)](#single-sign-on-saml)) |
 | `POST /auth/logout` | any authenticated caller (revokes the session, if any) |
 | `GET /auth/me` | any caller |
 | `POST /auth/password` | console user session only |
@@ -644,4 +922,5 @@ anyone else it is `403` (see [Acting in another tenant](#acting-in-another-tenan
 
 Configuration: [`auth.console_api_key_login`, `auth.cookie_secure`,
 `auth.session_idle`, `auth.session_max`, `auth.default_tenant`](configuration.md#auth),
-[`auth.oidc.providers`](configuration.md#authoidcproviders-single-sign-on).
+[`auth.oidc.providers`](configuration.md#authoidcproviders-single-sign-on),
+[`auth.saml.providers`](configuration.md#authsamlproviders-saml-single-sign-on).

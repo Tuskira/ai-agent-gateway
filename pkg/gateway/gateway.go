@@ -32,6 +32,7 @@ import (
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/api/ui"
 	internalauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth"
 	oidcauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/oidc"
+	samlauth "github.com/Tuskira/tusk-ai-secured-gateway/internal/auth/saml"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/capture"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/clientip"
 	"github.com/Tuskira/tusk-ai-secured-gateway/internal/config"
@@ -645,6 +646,18 @@ func Run(ctx context.Context, opts Options) error {
 			}
 			logger.Info("single sign-on enabled", "providers", names)
 		}
+		if providers := cfg.Auth.SAML.Providers; len(providers) > 0 {
+			svc, err := newSAMLService(providers, st, secDeps.MasterKey)
+			if err != nil {
+				return err
+			}
+			apiDeps.SAML = svc
+			names := make([]string, 0, len(providers))
+			for _, p := range providers {
+				names = append(names, p.Name)
+			}
+			logger.Info("saml single sign-on enabled", "providers", names)
+		}
 		apiHandler := api.NewRouter(apiDeps)
 		routines = append(routines, httpplane.New(
 			"api", cfg.API.Address, apiHandler,
@@ -768,4 +781,21 @@ func Run(ctx context.Context, opts Options) error {
 	}
 
 	return supervisor.Run(ctx, logger, routines...)
+}
+
+// newSAMLService builds SAML single sign-on. One-time assertion use must
+// hold across every replica, so it needs the store's SSOAssertionStore
+// capability; a store without it fails startup (there is no in-memory
+// fallback, which would let a replica accept an assertion another one
+// already did).
+func newSAMLService(providers []config.SAMLProvider, st store.Store, masterKey []byte) (*samlauth.Service, error) {
+	rs, ok := st.(store.SSOAssertionStore)
+	if !ok {
+		return nil, fmt.Errorf("saml single sign-on: the store cannot record one-time assertion use (use the postgres store)")
+	}
+	svc, err := samlauth.New(providers, masterKey, samlauth.Options{Replay: rs})
+	if err != nil {
+		return nil, fmt.Errorf("saml single sign-on: %w", err)
+	}
+	return svc, nil
 }
